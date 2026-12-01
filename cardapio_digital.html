@@ -1210,6 +1210,7 @@ function fecharCarrinho(){
 
 function renderizarCarrinho(){
   const modal = document.getElementById('modal-carrinho');
+  if(MODO_MESA && carrinho.length > 0){ renderizarCarrinhoMesa(modal); return; }
   if(carrinho.length === 0){
     modal.innerHTML = `
       <div class="modal-topo">
@@ -1396,6 +1397,155 @@ function enviarPedidoWhatsApp(){
 }
 
 /* =========================================================
+   MODO MESA (QR Code na mesa — piloto Setúbal, dez/2026)
+   Link: cardapio_digital.html?loja=setubal&mesa=5
+   O pedido NÃO vai para o WhatsApp: é gravado na Central (Firestore,
+   coleção acaise_mesa_pedidos) e aparece na tela da loja, que lança no
+   TOTVS e leva à mesa. O cliente paga no caixa ao sair (conta da mesa).
+   A configuração pública do Firebase é lida do index.html em tempo de
+   execução (nada copiado aqui).
+   ========================================================= */
+let MODO_MESA = null; // { slug, nomeLoja, mesa }
+let _mesaFirebase = null;
+let _mesaEnviando = false;
+let _mesaPedidosFeitos = 0;
+
+function iniciarModoMesa(slugLoja, mesa){
+  const slug = normalizarTexto(slugLoja);
+  const mesaLimpa = String(mesa).replace(/[^0-9A-Za-z]/g, '').slice(0, 6);
+  const encontrada = LOJAS.find(l => normalizarTexto(l.nome).includes(slug));
+  const NOMES_MESA = { setubal: 'Açaí-se Setúbal' };
+  const nomeLoja = encontrada ? encontrada.nome : (NOMES_MESA[slug] || 'Açaí-se ' + slugLoja.charAt(0).toUpperCase() + slugLoja.slice(1));
+  MODO_MESA = { slug, nomeLoja, mesa: mesaLimpa };
+  cupomAtivo = null; // cupom de parceiro é do delivery
+  try { const f = document.getElementById('faixa-cupom'); if (f) f.style.display = 'none'; } catch(e) {}
+  lojaSelecionada = { id: 'mesa-' + slug, nome: nomeLoja, aceitaDelivery: false, telefone: '' };
+  dadosEntrega.tipoEntrega = 'mesa';
+  document.getElementById('tela-loja').style.display = 'none';
+  document.getElementById('app').style.display = 'block';
+  document.getElementById('nome-loja-topo').textContent = nomeLoja + ' · Mesa ' + mesaLimpa;
+  const trocar = document.getElementById('btn-trocar-loja'); if (trocar) trocar.style.display = 'none';
+  montarAbas();
+  montarCardapio();
+}
+
+async function mesaConfigFirebase(){
+  if(_mesaFirebase) return _mesaFirebase;
+  const html = await fetch('index.html', { cache: 'no-store' }).then(r => r.text());
+  const apiKey = (html.match(/apiKey:\s*"([^"]+)"/) || [])[1];
+  const projectId = (html.match(/projectId:\s*"([^"]+)"/) || [])[1];
+  if(!apiKey || !projectId) throw new Error('config');
+  _mesaFirebase = { apiKey, projectId };
+  return _mesaFirebase;
+}
+
+// Converte um objeto JS para o formato de campos da API REST do Firestore
+function mesaFs(v){
+  if(v === null || v === undefined) return { nullValue: null };
+  if(Array.isArray(v)) return { arrayValue: { values: v.map(mesaFs) } };
+  if(typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if(typeof v === 'boolean') return { booleanValue: v };
+  if(typeof v === 'object'){ const f = {}; Object.keys(v).forEach(k => f[k] = mesaFs(v[k])); return { mapValue: { fields: f } }; }
+  return { stringValue: String(v) };
+}
+
+function renderizarCarrinhoMesa(modal){
+  modal.innerHTML = `
+    <div class="modal-topo">
+      <button class="fechar" onclick="fecharCarrinho()">✕</button>
+      <h3>Seu pedido · Mesa ${esc(MODO_MESA.mesa)}</h3>
+      <p>${esc(MODO_MESA.nomeLoja)}</p>
+    </div>
+    <div class="modal-corpo">
+      ${carrinho.map((item, idx) => `
+        <div class="item-carrinho">
+          <div class="thumb-mini" style="background:${corFundoIcone(item.categoria)}">${item.fotoUrl ? `<img src="${item.fotoUrl}" alt="${esc(item.nome)}">` : item.icone}</div>
+          <div class="info-item">
+            <div class="nome-item">${esc(item.nome)}</div>
+            <div class="opcoes-item">${esc(item.resumoOpcoes || 'Sem complementos')}</div>
+          </div>
+          <div class="direita-item">
+            <div class="preco-item">R$ ${(item.precoUnit * item.qtd).toFixed(2).replace('.',',')}</div>
+            <div class="mini-stepper">
+              <button onclick="ajustarQtdCarrinho(${idx}, -1)">${item.qtd === 1 ? '🗑' : '–'}</button>
+              <div class="qtd-mini">${item.qtd}</div>
+              <button onclick="ajustarQtdCarrinho(${idx}, 1)">+</button>
+            </div>
+          </div>
+        </div>
+      `).join('')}
+      <div class="dados-entrega">
+        <div class="campo-entrega">
+          <div class="opcao-tipo-entrega ativa" style="cursor:default;">🍽️ Mesa ${esc(MODO_MESA.mesa)} — levamos até você</div>
+        </div>
+        <div class="campo-entrega">
+          <label>Seu nome (opcional)</label>
+          <input type="text" id="input-nome-cliente" placeholder="Para a gente te chamar" value="${esc(dadosEntrega.nome)}" oninput="dadosEntrega.nome = this.value" maxlength="40">
+        </div>
+        ${erroDadosEntrega ? `<p class="erro-dados-entrega">${erroDadosEntrega}</p>` : ''}
+      </div>
+      <div class="resumo-total">
+        <div class="linha-total"><span>Subtotal</span><span>${fmtBRL(totalCheioCarrinho())}</span></div>
+        ${descontoQuintaCarrinho() > 0 ? `<div class="linha-total cupom"><span>🔥 Promo de quinta (açaí 500ml, ${PROMO_QUINTA_PERCENTUAL}%)</span><span>− ${fmtBRL(descontoQuintaCarrinho())}</span></div>` : ''}
+        <div class="linha-total final"><span>Total deste pedido</span><span>${fmtBRL(totalFinal())}</span></div>
+      </div>
+      <p style="font-size:12.5px; color:var(--texto-suave); margin:8px 0;">💳 O pagamento é feito no caixa, ao sair. Você pode fazer mais pedidos pela mesma mesa.</p>
+      <textarea class="obs-pedido" id="obs-pedido" rows="2" placeholder="Alguma observação? (ex: sem açúcar, sem gelo...)" oninput="dadosEntrega.observacao = this.value" maxlength="200">${esc(dadosEntrega.observacao)}</textarea>
+    </div>
+    <div class="modal-rodape">
+      <button class="btn-adicionar" id="btn-enviar-mesa" onclick="enviarPedidoMesa()" ${_mesaEnviando ? 'disabled' : ''}>
+        <span>${_mesaEnviando ? 'Enviando...' : 'Fazer pedido'}</span>
+        <span>›</span>
+      </button>
+    </div>
+  `;
+}
+
+async function enviarPedidoMesa(){
+  if(_mesaEnviando || !carrinho.length) return;
+  _mesaEnviando = true; erroDadosEntrega = '';
+  renderizarCarrinho();
+  try{
+    const cfg = await mesaConfigFirebase();
+    const agora = new Date();
+    const pedido = {
+      lojaSlug: MODO_MESA.slug, loja: MODO_MESA.nomeLoja, mesa: MODO_MESA.mesa,
+      nome: String(dadosEntrega.nome || '').trim().slice(0, 40),
+      itens: carrinho.map(i => ({ nome: i.nome, qtd: i.qtd, opcoes: i.resumoOpcoes || '', precoUnit: Math.round(i.precoUnit * 100) / 100 })),
+      subtotal: Math.round(totalCheioCarrinho() * 100) / 100,
+      descontoQuinta: descontoQuintaCarrinho(),
+      total: Math.round(totalFinal() * 100) / 100,
+      observacao: String(dadosEntrega.observacao || '').trim().slice(0, 200),
+      status: 'novo', criadoEm: agora.toISOString()
+    };
+    const fields = {}; Object.keys(pedido).forEach(k => fields[k] = mesaFs(pedido[k]));
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/acaise_mesa_pedidos?key=${cfg.apiKey}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields })
+    });
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    _mesaPedidosFeitos++;
+    carrinho = [];
+    dadosEntrega.observacao = '';
+    atualizarBarraCarrinho();
+    document.getElementById('modal-carrinho').innerHTML = `
+      <div class="modal-topo"><button class="fechar" onclick="fecharCarrinho()">✕</button><h3>Pedido enviado! ✅</h3></div>
+      <div class="modal-corpo" style="text-align:center; padding:24px 16px;">
+        <div style="font-size:52px;">🍇</div>
+        <p style="font-size:16px; font-weight:700; margin:10px 0;">Já recebemos seu pedido da Mesa ${esc(MODO_MESA.mesa)}.</p>
+        <p style="font-size:13.5px; color:var(--texto-suave);">Assim que ficar pronto, levamos até você.<br>Quer mais alguma coisa? É só pedir de novo por aqui.<br>O pagamento é no caixa, ao sair.</p>
+      </div>
+      <div class="modal-rodape"><button class="btn-adicionar" onclick="fecharCarrinho()"><span>Voltar ao cardápio</span><span>›</span></button></div>`;
+  } catch(err){
+    console.error(err);
+    erroDadosEntrega = 'Não conseguimos enviar agora. Verifique sua internet e tente de novo, ou chame um atendente.';
+    renderizarCarrinho();
+  } finally {
+    _mesaEnviando = false;
+    const b = document.getElementById('btn-enviar-mesa'); if (b) b.disabled = false;
+  }
+}
+
+/* =========================================================
    INICIALIZAÇÃO
    ========================================================= */
 function normalizarTexto(texto){
@@ -1415,6 +1565,8 @@ async function iniciar(){
 
     const parametros = new URLSearchParams(window.location.search);
     const slugLoja = parametros.get('loja');
+    const mesaParam = parametros.get('mesa');
+    if(slugLoja && mesaParam){ iniciarModoMesa(slugLoja, mesaParam); return; }
     if(slugLoja){
       const alvo = normalizarTexto(slugLoja);
       const encontrada = LOJAS.find(l => normalizarTexto(l.nome).includes(alvo));

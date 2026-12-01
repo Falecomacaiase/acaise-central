@@ -253,6 +253,7 @@
       <button class="tab-btn" id="tabBtnMeusPedidos" onclick="switchLojaTab('meusPedidos')">📦 Meus Pedidos</button>
       <button class="tab-btn" id="tabBtnAvaliacao" onclick="switchLojaTab('avaliacao')" style="display:none">⭐ Minha Avaliação</button>
       <button class="tab-btn" id="tabBtnAgendaLoja" onclick="switchLojaTab('agenda')" style="display:none">📅 Agenda</button>
+      <button class="tab-btn" id="tabBtnMesasLoja" onclick="switchLojaTab('mesas')" style="display:none">🍽️ Pedidos na Mesa</button>
     </div>
 
     <!-- ABA: FAZER PEDIDO -->
@@ -348,6 +349,11 @@
       <div id="agendaPainelLoja"></div>
     </div>
 
+    <!-- PEDIDOS NA MESA (QR Code nas mesas — piloto Setúbal) -->
+    <div id="lojaTabMesas" class="hidden">
+      <div id="mesasPainelLoja"></div>
+    </div>
+
     <!-- Romaneio da loja (overlay) — fora das abas de propósito, pra poder abrir
          tanto em "Meus Pedidos" quanto logo após enviar/ajustar um pedido em "Fazer Pedido" -->
     <div id="romaneioLojaOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;align-items:flex-start;justify-content:center;padding:20px;overflow-y:auto">
@@ -386,6 +392,7 @@
       <button class="tab-btn" id="tabBtnMargens" onclick="switchAdminTab('margens')">💹 Margem do Galpão</button>
       <button class="tab-btn" id="tabBtnSupervisoes" onclick="switchAdminTab('supervisoes')">🔍 Supervisões</button>
       <button class="tab-btn" id="tabBtnAgenda" onclick="switchAdminTab('agenda')">📅 Agenda</button>
+      <button class="tab-btn" id="tabBtnMesas" onclick="switchAdminTab('mesas')">🍽️ Pedidos na Mesa</button>
     </div>
     </nav>
 
@@ -901,6 +908,11 @@
       <div id="agendaPainelAdmin"></div>
     </div>
 
+    <!-- ABA: PEDIDOS NA MESA (acompanha as lojas com QR Code nas mesas) -->
+    <div id="tabMesas" class="hidden">
+      <div id="mesasPainelAdmin"></div>
+    </div>
+
     <div id="tabMargens" class="hidden">
       <div id="margensPainel"><p class="small">Carregando...</p></div>
     </div>
@@ -1031,7 +1043,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.01-1";
+const APP_VERSION = "2026.12.01-2";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1629,9 +1641,197 @@ function switchLojaTab(tab) {
   document.getElementById('tabBtnAvaliacao').classList.toggle('active', tab === 'avaliacao');
   document.getElementById('lojaTabAgenda').classList.toggle('hidden', tab !== 'agenda');
   document.getElementById('tabBtnAgendaLoja').classList.toggle('active', tab === 'agenda');
+  document.getElementById('lojaTabMesas').classList.toggle('hidden', tab !== 'mesas');
+  document.getElementById('tabBtnMesasLoja').classList.toggle('active', tab === 'mesas');
   if (tab === 'meusPedidos') carregarMeusPedidos();
   if (tab === 'avaliacao') carregarMinhaAvaliacao();
   if (tab === 'agenda') agendaIniciar('agendaPainelLoja');
+}
+
+// ─── PEDIDOS NA MESA (QR Code nas mesas — piloto Setúbal, dez/2026) ─────────
+// O cliente lê o QR da mesa (cardapio_digital.html?loja=setubal&mesa=N), monta
+// o pedido e envia. O pedido cai em acaise_mesa_pedidos (coleção separada).
+// Fluxo da loja: 🆕 novo → 👨‍🍳 lançado no TOTVS/preparo → 🍽️ entregue na mesa
+// → 💰 mesa paga (fechado). O cliente paga tudo no caixa ao sair.
+const MESA_LOJAS = ['setubal'];
+const _mesas = { alvo: null, slug: null, lista: [], unsub: null, carregou: false, alerta: null };
+const _colMesas = _db.collection('acaise_mesa_pedidos');
+
+function mesaSlugDaUnidade(u) {
+  const n = normalizarTexto(u).replace(/[^a-z0-9]/g, '');
+  return MESA_LOJAS.find(s => n.includes(s)) || null;
+}
+function mesaHora(iso) { try { return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch(e) { return ''; } }
+function mesaMinutos(iso) { return Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)); }
+
+function mesasIniciar(alvoId, slug) {
+  _mesas.alvo = alvoId;
+  if (_mesas.unsub && _mesas.slug === slug) { mesasRender(); return; }
+  mesasParar();
+  _mesas.slug = slug;
+  const el = document.getElementById(alvoId);
+  if (el) el.innerHTML = '<p class="small">Carregando pedidos das mesas...</p>';
+  _mesas.unsub = _colMesas.where('lojaSlug', '==', slug).where('status', 'in', ['novo', 'preparo', 'entregue'])
+    .onSnapshot(snap => {
+      const antes = new Set(_mesas.lista.map(p => p.id));
+      _mesas.lista = [];
+      snap.forEach(d => _mesas.lista.push({ id: d.id, ...d.data() }));
+      _mesas.lista.sort((a, b) => String(a.criadoEm).localeCompare(String(b.criadoEm)));
+      const novos = _mesas.carregou ? _mesas.lista.filter(p => p.status === 'novo' && !antes.has(p.id)) : [];
+      _mesas.carregou = true;
+      mesasRender();
+      if (novos.length) mesasAvisar(novos);
+    }, err => {
+      console.error('Pedidos na mesa:', err);
+      const el2 = document.getElementById(_mesas.alvo);
+      if (el2) el2.innerHTML = `<p class="small" style="color:#C62828">Não consegui carregar os pedidos (${escHtml(err.message)}). Atualize a página.</p>`;
+    });
+  // Enquanto houver pedido novo sem ninguém mexer, toca de novo a cada 30 s
+  _mesas.alerta = setInterval(() => { if (_mesas.lista.some(p => p.status === 'novo')) mesasBipe(); mesasRender(); }, 30000);
+}
+
+function mesasParar() {
+  if (_mesas.unsub) { _mesas.unsub(); _mesas.unsub = null; }
+  if (_mesas.alerta) { clearInterval(_mesas.alerta); _mesas.alerta = null; }
+  _mesas.lista = []; _mesas.carregou = false; _mesas.slug = null;
+}
+
+function mesasBipe() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.2, 0.4].forEach(t => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = 990; g.gain.value = 0.2;
+      o.connect(g); g.connect(ctx.destination);
+      o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.12);
+    });
+  } catch(e) {}
+}
+function mesasAvisar(novos) {
+  mesasBipe();
+  if ('Notification' in window && Notification.permission === 'granted') {
+    novos.forEach(p => { try { new Notification(`🍽️ Mesa ${p.mesa}: novo pedido`, { body: (p.itens || []).map(i => `${i.qtd}x ${i.nome}`).join(', '), icon: 'acaise-logo.png' }); } catch(e) {} });
+  }
+}
+async function mesasAtivarAvisos() {
+  mesasBipe(); // o primeiro toque libera o som no navegador
+  if (!('Notification' in window)) { alert('Som ativado. Este navegador não mostra notificações.'); return; }
+  const perm = await Notification.requestPermission();
+  alert(perm === 'granted' ? '🔔 Som e avisos ativados. Deixe esta tela aberta.' : 'Som ativado. Os avisos na tela não foram permitidos.');
+  mesasRender();
+}
+
+function mesasCardPedido(p, botoes) {
+  const min = mesaMinutos(p.criadoEm);
+  const atrasado = p.status === 'novo' ? min >= 3 : p.status === 'preparo' ? min >= 15 : false;
+  return `<div style="background:#fff;border:2px solid ${p.status === 'novo' ? '#C62828' : '#E0D7EE'};border-radius:10px;padding:12px;margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+      <div style="font-size:20px;font-weight:800;color:#5B2D8E">Mesa ${escHtml(p.mesa)}${p.nome ? ` <span style="font-size:14px;font-weight:600;color:#333">· ${escHtml(p.nome)}</span>` : ''}</div>
+      <div class="small" style="${atrasado ? 'color:#C62828;font-weight:700' : ''}">${mesaHora(p.criadoEm)} · há ${min} min</div>
+    </div>
+    <ul style="margin:8px 0;padding-left:18px;font-size:15px">${(p.itens || []).map(i => `<li style="margin-bottom:4px"><b>${i.qtd}x ${escHtml(i.nome)}</b>${i.opcoes ? `<div class="small">${escHtml(i.opcoes)}</div>` : ''}</li>`).join('')}</ul>
+    ${p.observacao ? `<div style="background:#FFF8E1;border-radius:6px;padding:6px 8px;font-size:13px;margin-bottom:8px">📝 ${escHtml(p.observacao)}</div>` : ''}
+    <div class="small" style="margin-bottom:8px">Total pelo cardápio: <b>${fmtBRL(Number(p.total) || 0)}</b></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${botoes}</div>
+  </div>`;
+}
+
+function mesasRender() {
+  const el = document.getElementById(_mesas.alvo);
+  if (!el || !_mesas.slug) return;
+  const novos = _mesas.lista.filter(p => p.status === 'novo');
+  const preparo = _mesas.lista.filter(p => p.status === 'preparo');
+  const contas = {};
+  _mesas.lista.forEach(p => { (contas[p.mesa] = contas[p.mesa] || []).push(p); });
+  const mesasOrd = Object.keys(contas).sort((a, b) => (parseInt(a) || 0) - (parseInt(b) || 0) || a.localeCompare(b));
+  const avisoOk = 'Notification' in window && Notification.permission === 'granted';
+  const b = document.getElementById(currentRole === 'admin' ? 'tabBtnMesas' : 'tabBtnMesasLoja');
+  if (b) b.innerHTML = '🍽️ Pedidos na Mesa' + (novos.length ? ` <span class="tab-badge">${novos.length}</span>` : '');
+  el.innerHTML = `
+    <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin:12px 0">
+      <h3 style="margin:0">🍽️ Pedidos na mesa — ${escHtml(_mesas.slug === 'setubal' ? 'Setúbal' : _mesas.slug)}</h3>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-secondary btn-xs" onclick="mesasAtivarAvisos()">${avisoOk ? '🔔 Avisos ativos (testar som)' : '🔔 Ativar som e avisos'}</button>
+        <button class="btn btn-secondary btn-xs" onclick="mesasQrCodes()">🖨️ QR Codes das mesas</button>
+      </div>
+    </div>
+    <p class="small" style="margin-top:0">Deixe esta tela aberta. Pedido novo toca um aviso (e repete a cada 30 s até alguém lançar).</p>
+
+    <h4 style="margin:16px 0 8px;color:#C62828">🆕 Novos (${novos.length})</h4>
+    ${novos.length ? novos.map(p => mesasCardPedido(p,
+      `<button class="btn" onclick="mesasMudar('${p.id}','preparo')">✅ Lancei no TOTVS</button>
+       <button class="btn btn-secondary btn-xs" onclick="mesasCancelar('${p.id}')">✕ Cancelar</button>`)).join('')
+      : '<p class="small">Nenhum pedido novo.</p>'}
+
+    <h4 style="margin:16px 0 8px;color:#E65100">👨‍🍳 Em preparo (${preparo.length})</h4>
+    ${preparo.length ? preparo.map(p => mesasCardPedido(p,
+      `<button class="btn" style="background:#2E7D32" onclick="mesasMudar('${p.id}','entregue')">🍽️ Entregue na mesa</button>`)).join('')
+      : '<p class="small">Nada em preparo.</p>'}
+
+    <h4 style="margin:16px 0 8px;color:#5B2D8E">💰 Contas abertas por mesa (${mesasOrd.length})</h4>
+    ${mesasOrd.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px">${mesasOrd.map(m => {
+      const ps = contas[m];
+      const total = ps.reduce((s, p) => s + (Number(p.total) || 0), 0);
+      const pendente = ps.some(p => p.status !== 'entregue');
+      return `<div style="background:#F5F0FB;border-radius:10px;padding:12px">
+        <div style="display:flex;justify-content:space-between"><b style="font-size:17px">Mesa ${escHtml(m)}</b><b>${fmtBRL(total)}</b></div>
+        <div class="small" style="margin:4px 0 8px">${ps.length} pedido(s)${pendente ? ' · ainda tem pedido em andamento' : ''}</div>
+        <div style="font-size:13px;margin-bottom:8px">${ps.flatMap(p => (p.itens || []).map(i => `${i.qtd}x ${escHtml(i.nome)}`)).join('<br>')}</div>
+        <button class="btn btn-xs" onclick="mesasFecharConta('${escHtml(m)}')">💰 Conta paga — liberar mesa</button>
+      </div>`; }).join('')}</div>` : '<p class="small">Nenhuma mesa com conta aberta.</p>'}
+    <p class="small" style="margin-top:14px">O valor mostrado é o do cardápio digital; quem manda no preço cobrado é o TOTVS.</p>`;
+}
+
+async function mesasMudar(id, status) {
+  const campo = status === 'preparo' ? 'lancadoEm' : status === 'entregue' ? 'entregueEm' : 'atualizadoEm';
+  try { await _colMesas.doc(id).update({ status, [campo]: new Date().toISOString(), atualizadoPor: currentUser || '' }); }
+  catch(e) { alert('Não consegui atualizar: ' + e.message); }
+}
+async function mesasCancelar(id) {
+  const motivo = prompt('Cancelar este pedido? Diga o motivo (ex.: pedido duplicado, cliente desistiu):');
+  if (motivo === null) return;
+  try { await _colMesas.doc(id).update({ status: 'cancelado', canceladoEm: new Date().toISOString(), motivoCancelamento: motivo.slice(0, 200), atualizadoPor: currentUser || '' }); }
+  catch(e) { alert('Não consegui cancelar: ' + e.message); }
+}
+async function mesasFecharConta(mesa) {
+  const ps = _mesas.lista.filter(p => String(p.mesa) === String(mesa));
+  if (!ps.length) return;
+  const total = ps.reduce((s, p) => s + (Number(p.total) || 0), 0);
+  const pendente = ps.some(p => p.status !== 'entregue');
+  if (!confirm(`Mesa ${mesa}: ${ps.length} pedido(s), ${fmtBRL(total)} pelo cardápio.${pendente ? '\n\n⚠️ Ainda tem pedido não entregue nesta mesa.' : ''}\n\nConfirmar que a conta foi paga e liberar a mesa?`)) return;
+  try {
+    const batch = _db.batch(), agora = new Date().toISOString();
+    ps.forEach(p => batch.update(_colMesas.doc(p.id), { status: 'fechado', fechadoEm: agora, atualizadoPor: currentUser || '' }));
+    await batch.commit();
+  } catch(e) { alert('Não consegui fechar a conta: ' + e.message); }
+}
+
+async function mesasQrCodes() {
+  const n = parseInt(prompt('Quantas mesas a loja tem?', '10'), 10);
+  if (!n || n < 1 || n > 80) return;
+  if (!window.qrcode) {
+    await new Promise((ok, erro) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js'; s.onload = ok; s.onerror = erro; document.head.appendChild(s); })
+      .catch(() => null);
+    if (!window.qrcode) { alert('Não consegui carregar o gerador de QR Code. Verifique a internet.'); return; }
+  }
+  const base = location.origin + location.pathname.replace(/[^/]*$/, '') + 'cardapio_digital.html';
+  const cartoes = [];
+  for (let i = 1; i <= n; i++) {
+    const url = `${base}?loja=${encodeURIComponent(_mesas.slug)}&mesa=${i}`;
+    const q = qrcode(0, 'M'); q.addData(url); q.make();
+    cartoes.push(`<div class="c"><img src="acaise-logo.png" class="l"><div class="t">Faça seu pedido pelo celular</div>${q.createImgTag(6, 8)}<div class="m">MESA ${i}</div><div class="s">Aponte a câmera para o código · pague no caixa ao sair</div></div>`);
+  }
+  const w = window.open('', '_blank');
+  if (!w) { alert('O navegador bloqueou a janela. Permita pop-ups para este site e tente de novo.'); return; }
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>QR Codes das mesas</title><base href="${location.origin + location.pathname.replace(/[^/]*$/, '')}">
+    <style>body{font-family:Arial,sans-serif;margin:0}.g{display:grid;grid-template-columns:1fr 1fr;gap:10mm;padding:10mm}
+    .c{border:2px dashed #5B2D8E;border-radius:12px;text-align:center;padding:8mm 4mm;break-inside:avoid}
+    .l{height:40px}.t{font-weight:700;color:#5B2D8E;margin:6px 0}.c img:not(.l){width:55mm;height:55mm}
+    .m{font-size:28px;font-weight:800;color:#5B2D8E}.s{font-size:11px;color:#555;margin-top:4px}
+    @media print{.np{display:none}}</style></head><body>
+    <div class="np" style="padding:10px;text-align:center"><button onclick="print()" style="font-size:16px;padding:8px 16px">🖨️ Imprimir</button></div>
+    <div class="g">${cartoes.join('')}</div></body></html>`);
+  w.document.close();
 }
 
 // ─── AGENDA (ativações e eventos da marca) ───────────────────────────────────
@@ -1886,6 +2086,10 @@ function mostrarAbaAvaliacaoSeTiver() {
   if (b) b.style.display = SUPERV_MAPA[currentUser] ? '' : 'none';
   const ba = document.getElementById('tabBtnAgendaLoja');
   if (ba) ba.style.display = (AGENDA_MAPA[currentUser] || currentUser === 'GALPÃO') ? '' : 'none';
+  const bm = document.getElementById('tabBtnMesasLoja');
+  const slugMesa = mesaSlugDaUnidade(currentUser);
+  if (bm) bm.style.display = slugMesa ? '' : 'none';
+  if (slugMesa) { mesasIniciar('mesasPainelLoja', slugMesa); switchLojaTab('mesas'); }
 }
 
 async function supervRest(caminho) {
@@ -3105,7 +3309,7 @@ function atualizarAlertaMenu() {
 }
 
 function switchAdminTab(tab) {
-  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Supervisoes','Agenda'].forEach(t => {
+  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Supervisoes','Agenda','Mesas'].forEach(t => {
     const el = document.getElementById('tab'+t);
     const btn = document.getElementById('tabBtn'+t);
     if(el) el.classList.toggle('hidden', tab !== t.toLowerCase());
@@ -3127,6 +3331,7 @@ function switchAdminTab(tab) {
   if (tab === 'margens') { iniciarMargens(); }
   if (tab === 'supervisoes') { iniciarSupervisoes(); }
   if (tab === 'agenda') { agendaIniciar('agendaPainelAdmin'); }
+  if (tab === 'mesas') { mesasIniciar('mesasPainelAdmin', MESA_LOJAS[0]); } else if (currentRole === 'admin') { mesasParar(); }
 }
 
 // ─── CADASTROS ───────────────────────────────────────────────────────────────
@@ -6027,6 +6232,7 @@ function logout() {
   try { switchLojaTab('fazerPedido'); } catch(e) {}
   { const ap = document.getElementById('avaliacaoPainel'); if (ap) ap.innerHTML = '<p class="small">Carregando...</p>'; }
   { const ag = document.getElementById('agendaPainelLoja'); if (ag) ag.innerHTML = ''; agendaFecharForm(); }
+  mesasParar(); { const mp = document.getElementById('mesasPainelLoja'); if (mp) mp.innerHTML = ''; }
   { const po = document.getElementById('supervPrintOverlay'); if (po) po.remove(); }
   { const mp = document.getElementById('meusPedidosLista'); if (mp) { mp.innerHTML = '<p class="small">Carregando...</p>'; mp._pedidos = []; } }
   pararEscutaRecebimentos();
