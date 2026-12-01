@@ -1401,7 +1401,7 @@ function enviarPedidoWhatsApp(){
    Link: cardapio_digital.html?loja=setubal&mesa=5
    O pedido NÃO vai para o WhatsApp: é gravado na Central (Firestore,
    coleção acaise_mesa_pedidos) e aparece na tela da loja, que lança no
-   TOTVS e leva à mesa. O cliente paga no caixa ao sair (conta da mesa).
+   TOTVS e leva à mesa. Pela mesma tela ele chama o atendente e pede a conta.
    A configuração pública do Firebase é lida do index.html em tempo de
    execução (nada copiado aqui).
    ========================================================= */
@@ -1427,6 +1427,7 @@ function iniciarModoMesa(slugLoja, mesa){
   const trocar = document.getElementById('btn-trocar-loja'); if (trocar) trocar.style.display = 'none';
   montarAbas();
   montarCardapio();
+  mesaMontarBarra();
 }
 
 async function mesaConfigFirebase(){
@@ -1489,7 +1490,7 @@ function renderizarCarrinhoMesa(modal){
         ${descontoQuintaCarrinho() > 0 ? `<div class="linha-total cupom"><span>🔥 Promo de quinta (açaí 500ml, ${PROMO_QUINTA_PERCENTUAL}%)</span><span>− ${fmtBRL(descontoQuintaCarrinho())}</span></div>` : ''}
         <div class="linha-total final"><span>Total deste pedido</span><span>${fmtBRL(totalFinal())}</span></div>
       </div>
-      <p style="font-size:12.5px; color:var(--texto-suave); margin:8px 0;">💳 O pagamento é feito no caixa, ao sair. Você pode fazer mais pedidos pela mesma mesa.</p>
+      <p style="font-size:12.5px; color:var(--texto-suave); margin:8px 0;">💳 Você paga só no fim, em "Pedir a conta". Pode pedir mais quando quiser.</p>
       <textarea class="obs-pedido" id="obs-pedido" rows="2" placeholder="Alguma observação? (ex: sem açúcar, sem gelo...)" oninput="dadosEntrega.observacao = this.value" maxlength="200">${esc(dadosEntrega.observacao)}</textarea>
     </div>
     <div class="modal-rodape">
@@ -1501,28 +1502,195 @@ function renderizarCarrinhoMesa(modal){
   `;
 }
 
+/* ---- Modo mesa: barra fixa (meus pedidos / pedir algo / conta) ---- */
+const MESA_AJUDA = ['Copo extra', 'Copo com gelo', 'Colher extra', 'Guardanapo', 'Canudo', 'Açúcar / adoçante', 'Limpar a mesa', 'Chamar o atendente'];
+let _mesaSel = new Set();
+let _mesaConta = { pagamento: '', troco: '', dividir: 1 };
+let _mesaTextoAjuda = '';
+let _mesaOcupado = false;
+let _mesaTimer = null;
+
+function mesaChave(){ return 'acaise_mesa_' + MODO_MESA.slug + '_' + MODO_MESA.mesa; }
+// Pedidos feitos NESTE celular nas últimas 6 h (nunca mostra os de outro cliente)
+function mesaMeus(){
+  try{
+    const l = JSON.parse(localStorage.getItem(mesaChave()) || '[]');
+    return l.filter(x => Date.now() - x.ts < 6 * 3600000);
+  } catch(e){ return []; }
+}
+function mesaGuardar(id, tipo){
+  try{ const l = mesaMeus(); l.push({ id, tipo, ts: Date.now() }); localStorage.setItem(mesaChave(), JSON.stringify(l.slice(-40))); } catch(e){}
+}
+
+async function mesaGravar(tipo, dados){
+  const cfg = await mesaConfigFirebase();
+  const doc = Object.assign({
+    tipo, lojaSlug: MODO_MESA.slug, loja: MODO_MESA.nomeLoja, mesa: MODO_MESA.mesa,
+    nome: String(dadosEntrega.nome || '').trim().slice(0, 40),
+    status: 'novo', criadoEm: new Date().toISOString()
+  }, dados);
+  const fields = {}; Object.keys(doc).forEach(k => fields[k] = mesaFs(doc[k]));
+  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/acaise_mesa_pedidos?key=${cfg.apiKey}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields })
+  });
+  if(!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json().catch(() => ({}));
+  const id = String(j.name || '').split('/').pop();
+  if(id) mesaGuardar(id, tipo);
+}
+
+async function mesaLerMeus(){
+  const cfg = await mesaConfigFirebase();
+  const docs = await Promise.all(mesaMeus().map(async m => {
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/acaise_mesa_pedidos/${encodeURIComponent(m.id)}?key=${cfg.apiKey}`);
+    if(!r.ok) return null;
+    const f = (await r.json()).fields || {};
+    const s = k => (f[k] && f[k].stringValue) || '';
+    const n = v => v ? Number(v.integerValue != null ? v.integerValue : v.doubleValue) || 0 : 0;
+    const itens = ((f.itens && f.itens.arrayValue && f.itens.arrayValue.values) || []).map(v => {
+      const g = v.mapValue.fields; return { nome: (g.nome || {}).stringValue || '', qtd: n(g.qtd) };
+    });
+    return { tipo: m.tipo, status: s('status'), total: n(f.total), itens, texto: s('texto') };
+  }));
+  return docs.filter(d => d && d.status !== 'fechado');
+}
+
+function mesaMontarBarra(){
+  if(document.getElementById('barra-mesa')) return;
+  const st = document.createElement('style');
+  st.textContent = `
+    #barra-mesa{position:fixed;left:0;right:0;bottom:0;z-index:41;background:#fff;border-top:1px solid var(--linha);display:flex;justify-content:center;gap:8px;padding:8px 12px calc(8px + env(safe-area-inset-bottom))}
+    #barra-mesa button{flex:1;max-width:160px;border:1.5px solid #5B2D8E;background:#fff;color:#5B2D8E;border-radius:12px;padding:8px 4px;font:inherit;font-size:12.5px;font-weight:700;line-height:1.25;cursor:pointer}
+    #barra-mesa button.cheio{background:#5B2D8E;color:#fff}
+    #barra-mesa span{display:block;font-size:18px}
+    .barra-carrinho{bottom:calc(68px + env(safe-area-inset-bottom)) !important;padding-bottom:10px !important}
+    #app{padding-bottom:170px}
+    .chip-mesa{display:inline-block;margin:0 6px 8px 0;padding:10px 14px;border-radius:999px;border:1.5px solid #D9CBE8;background:#fff;color:inherit;font:inherit;font-size:14px;cursor:pointer}
+    .chip-mesa.on{background:#5B2D8E;border-color:#5B2D8E;color:#fff;font-weight:700}`;
+  document.head.appendChild(st);
+  const b = document.createElement('div');
+  b.id = 'barra-mesa';
+  b.innerHTML = `
+    <button onclick="mesaAbrirMeus()"><span>📋</span>Meus pedidos</button>
+    <button onclick="mesaAbrirAjuda()"><span>🙋</span>Pedir algo</button>
+    <button class="cheio" onclick="mesaAbrirConta()"><span>🧾</span>Pedir a conta</button>`;
+  document.body.appendChild(b);
+}
+
+function mesaFolha(titulo, corpo, rodape){
+  clearInterval(_mesaTimer);
+  document.getElementById('modal-carrinho').innerHTML = `
+    <div class="modal-topo"><button class="fechar" onclick="mesaFecharFolha()">✕</button><h3>${titulo}</h3><p>Mesa ${esc(MODO_MESA.mesa)}</p></div>
+    <div class="modal-corpo">${corpo}</div>
+    ${rodape ? `<div class="modal-rodape">${rodape}</div>` : ''}`;
+  document.getElementById('overlay-carrinho').classList.add('aberto');
+}
+function mesaFecharFolha(){ clearInterval(_mesaTimer); fecharCarrinho(); }
+function mesaBotao(texto, acao){ return `<button class="btn-adicionar" id="btn-mesa-acao" onclick="${acao}"><span>${texto}</span><span>›</span></button>`; }
+function mesaFeito(titulo, texto){
+  mesaFolha(titulo, `<div style="text-align:center;padding:20px 8px"><div style="font-size:50px">✅</div><p style="font-size:15px;margin-top:10px;line-height:1.5">${texto}</p></div>`, mesaBotao('Voltar ao cardápio', 'mesaFecharFolha()'));
+}
+async function mesaEnviar(acao, aoFim){
+  if(_mesaOcupado) return;
+  _mesaOcupado = true;
+  const b = document.getElementById('btn-mesa-acao'); if(b) b.disabled = true;
+  const erro = document.getElementById('mesa-erro'); if(erro) erro.textContent = 'Enviando...';
+  try{ await acao(); aoFim(); }
+  catch(e){
+    console.error(e);
+    if(b) b.disabled = false;
+    if(erro) erro.textContent = 'Não conseguimos enviar agora. Verifique sua internet e tente de novo, ou chame um atendente.';
+  } finally { _mesaOcupado = false; }
+}
+
+/* ---- pedir algo / chamar atendente ---- */
+function mesaAbrirAjuda(){ _mesaSel = new Set(); _mesaTextoAjuda = ''; mesaRenderAjuda(); }
+function mesaRenderAjuda(){
+  mesaFolha('Do que você precisa?', `
+    <p style="font-size:13px;color:var(--texto-suave);margin-bottom:12px">Marque o que precisar. O atendente recebe o aviso e já vem com tudo.</p>
+    <div>${MESA_AJUDA.map((t, i) => `<button type="button" class="chip-mesa ${_mesaSel.has(i) ? 'on' : ''}" onclick="mesaMarcar(${i}, this)">${t}</button>`).join('')}</div>
+    <textarea class="obs-pedido" rows="2" maxlength="150" placeholder="Outra coisa? Escreva aqui" oninput="_mesaTextoAjuda = this.value"></textarea>
+    <p class="erro-dados-entrega" id="mesa-erro"></p>`, mesaBotao('Enviar aviso', 'mesaEnviarAjuda()'));
+}
+function mesaMarcar(i, el){ if(_mesaSel.has(i)) _mesaSel.delete(i); else _mesaSel.add(i); el.classList.toggle('on', _mesaSel.has(i)); }
+function mesaEnviarAjuda(){
+  const partes = MESA_AJUDA.filter((t, i) => _mesaSel.has(i));
+  if(_mesaTextoAjuda.trim()) partes.push(_mesaTextoAjuda.trim().slice(0, 150));
+  if(!partes.length){ document.getElementById('mesa-erro').textContent = 'Marque pelo menos uma opção ou escreva o que precisa.'; return; }
+  mesaEnviar(() => mesaGravar('ajuda', { texto: partes.join(', ') }),
+    () => mesaFeito('Aviso enviado!', 'Nosso atendente já foi avisado e vai até você.'));
+}
+
+/* ---- pedir a conta ---- */
+async function mesaAbrirConta(){
+  _mesaConta = { pagamento: '', troco: '', dividir: 1 };
+  mesaFolha('Pedir a conta', '<p>Carregando...</p>');
+  try{
+    const meus = await mesaLerMeus();
+    if(meus.some(d => d.tipo === 'conta' && (d.status === 'novo' || d.status === 'preparo'))){
+      mesaFeito('Conta já pedida', 'O atendente já foi avisado e vai levar a conta até a sua mesa.'); return;
+    }
+  } catch(e){}
+  mesaRenderConta();
+}
+function mesaRenderConta(){
+  const f = ['Pix', 'Crédito', 'Débito', 'Dinheiro'];
+  mesaFolha('Pedir a conta', `
+    ${carrinho.length ? '<p class="erro-dados-entrega">Você tem itens no carrinho que ainda não foram pedidos.</p>' : ''}
+    <p style="font-size:14px;font-weight:700;margin-bottom:8px">Como você vai pagar?</p>
+    <div>${f.map(t => `<button type="button" class="chip-mesa ${_mesaConta.pagamento === t ? 'on' : ''}" onclick="_mesaConta.pagamento='${t}';mesaRenderConta()">${t}</button>`).join('')}</div>
+    ${_mesaConta.pagamento === 'Dinheiro' ? `<div class="campo-entrega"><label>Troco para quanto? (opcional)</label><input type="text" inputmode="decimal" maxlength="10" value="${esc(_mesaConta.troco)}" oninput="_mesaConta.troco=this.value" placeholder="Ex: 100"></div>` : ''}
+    <p style="font-size:14px;font-weight:700;margin:8px 0">Dividir a conta?</p>
+    <div>${[1, 2, 3, 4, 5, 6].map(n => `<button type="button" class="chip-mesa ${_mesaConta.dividir === n ? 'on' : ''}" onclick="_mesaConta.dividir=${n};mesaRenderConta()">${n === 1 ? 'Não' : 'Em ' + n}</button>`).join('')}</div>
+    <p style="font-size:12.5px;color:var(--texto-suave)">O atendente leva a conta e já chega pronto para receber da forma que você escolher.</p>
+    <p class="erro-dados-entrega" id="mesa-erro"></p>`, mesaBotao('Pedir a conta', 'mesaEnviarConta()'));
+}
+function mesaEnviarConta(){
+  if(!_mesaConta.pagamento){ document.getElementById('mesa-erro').textContent = 'Escolha a forma de pagamento.'; return; }
+  const c = _mesaConta;
+  const texto = c.pagamento + (c.pagamento === 'Dinheiro' && c.troco.trim() ? ' (troco para R$ ' + c.troco.trim().slice(0, 10) + ')' : '') + (c.dividir > 1 ? ' · dividir em ' + c.dividir : '');
+  mesaEnviar(() => mesaGravar('conta', { texto }),
+    () => mesaFeito('Conta pedida!', 'O atendente já foi avisado e vai levar a conta até a sua mesa. Obrigado pela visita! 💜'));
+}
+
+/* ---- meus pedidos ---- */
+function mesaAbrirMeus(){
+  mesaFolha('Meus pedidos', '<div id="mesa-meus"><p>Carregando...</p></div>', mesaBotao('Voltar ao cardápio', 'mesaFecharFolha()'));
+  mesaAtualizarMeus();
+  _mesaTimer = setInterval(mesaAtualizarMeus, 15000);
+}
+async function mesaAtualizarMeus(){
+  if(!document.getElementById('mesa-meus')){ clearInterval(_mesaTimer); return; }
+  let html;
+  try{
+    const l = await mesaLerMeus();
+    const aviso = { novo: '🔔 Atendente avisado', preparo: '🏃 A caminho', resolvido: '✅ Atendido', cancelado: '✕ Cancelado' };
+    const rot = { pedido: { novo: '🕐 Recebido', preparo: '👨‍🍳 Em preparo', entregue: '✅ Entregue', cancelado: '✕ Cancelado' }, ajuda: aviso, conta: aviso };
+    const total = l.filter(d => d.tipo === 'pedido' && d.status !== 'cancelado').reduce((s, d) => s + d.total, 0);
+    html = l.length ? l.map(d => `
+      <div style="border-bottom:1px solid var(--linha);padding:10px 0">
+        <div style="display:flex;justify-content:space-between;gap:8px"><b>${esc((rot[d.tipo] || {})[d.status] || d.status)}</b><span>${d.tipo === 'pedido' ? fmtBRL(d.total) : ''}</span></div>
+        <div style="font-size:13px;color:var(--texto-suave);margin-top:4px">${d.tipo === 'pedido' ? d.itens.map(i => i.qtd + 'x ' + esc(i.nome)).join('<br>') : (d.tipo === 'conta' ? 'Conta: ' : '') + esc(d.texto)}</div>
+      </div>`).join('') + `<div class="resumo-total"><div class="linha-total final"><span>Pedido neste celular</span><span>${fmtBRL(total)}</span></div></div>
+      <p style="font-size:12px;color:var(--texto-suave);margin-top:8px">Aqui aparecem só os pedidos feitos neste celular. O valor final é o da conta que o atendente leva.</p>`
+      : '<p style="text-align:center;padding:24px 0;color:var(--texto-suave)">Nenhum pedido em aberto feito por este celular.</p>';
+  } catch(e){ html = '<p class="erro-dados-entrega">Não conseguimos carregar agora. Tente de novo em instantes.</p>'; }
+  const el = document.getElementById('mesa-meus');
+  if(el) el.innerHTML = html;
+}
+
 async function enviarPedidoMesa(){
   if(_mesaEnviando || !carrinho.length) return;
   _mesaEnviando = true; erroDadosEntrega = '';
   renderizarCarrinho();
   try{
-    const cfg = await mesaConfigFirebase();
-    const agora = new Date();
-    const pedido = {
-      lojaSlug: MODO_MESA.slug, loja: MODO_MESA.nomeLoja, mesa: MODO_MESA.mesa,
-      nome: String(dadosEntrega.nome || '').trim().slice(0, 40),
+    await mesaGravar('pedido', {
       itens: carrinho.map(i => ({ nome: i.nome, qtd: i.qtd, opcoes: i.resumoOpcoes || '', precoUnit: Math.round(i.precoUnit * 100) / 100 })),
       subtotal: Math.round(totalCheioCarrinho() * 100) / 100,
       descontoQuinta: descontoQuintaCarrinho(),
       total: Math.round(totalFinal() * 100) / 100,
-      observacao: String(dadosEntrega.observacao || '').trim().slice(0, 200),
-      status: 'novo', criadoEm: agora.toISOString()
-    };
-    const fields = {}; Object.keys(pedido).forEach(k => fields[k] = mesaFs(pedido[k]));
-    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/(default)/documents/acaise_mesa_pedidos?key=${cfg.apiKey}`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fields })
+      observacao: String(dadosEntrega.observacao || '').trim().slice(0, 200)
     });
-    if(!r.ok) throw new Error('HTTP ' + r.status);
     _mesaPedidosFeitos++;
     carrinho = [];
     dadosEntrega.observacao = '';
@@ -1532,12 +1700,13 @@ async function enviarPedidoMesa(){
       <div class="modal-corpo" style="text-align:center; padding:24px 16px;">
         <div style="font-size:52px;">🍇</div>
         <p style="font-size:16px; font-weight:700; margin:10px 0;">Já recebemos seu pedido da Mesa ${esc(MODO_MESA.mesa)}.</p>
-        <p style="font-size:13.5px; color:var(--texto-suave);">Assim que ficar pronto, levamos até você.<br>Quer mais alguma coisa? É só pedir de novo por aqui.<br>O pagamento é no caixa, ao sair.</p>
+        <p style="font-size:13.5px; color:var(--texto-suave);">Assim que ficar pronto, levamos até você.<br>Quer mais alguma coisa? É só pedir de novo por aqui.<br>Para pagar, toque em "Pedir a conta".</p>
       </div>
       <div class="modal-rodape"><button class="btn-adicionar" onclick="fecharCarrinho()"><span>Voltar ao cardápio</span><span>›</span></button></div>`;
   } catch(err){
     console.error(err);
     erroDadosEntrega = 'Não conseguimos enviar agora. Verifique sua internet e tente de novo, ou chame um atendente.';
+    _mesaEnviando = false;
     renderizarCarrinho();
   } finally {
     _mesaEnviando = false;

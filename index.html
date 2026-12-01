@@ -1043,7 +1043,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.01-2";
+const APP_VERSION = "2026.12.01-3";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1652,7 +1652,9 @@ function switchLojaTab(tab) {
 // O cliente lê o QR da mesa (cardapio_digital.html?loja=setubal&mesa=N), monta
 // o pedido e envia. O pedido cai em acaise_mesa_pedidos (coleção separada).
 // Fluxo da loja: 🆕 novo → 👨‍🍳 lançado no TOTVS/preparo → 🍽️ entregue na mesa
-// → 💰 mesa paga (fechado). O cliente paga tudo no caixa ao sair.
+// → 💰 mesa paga (fechado). Além de pedidos (tipo 'pedido'), o cliente
+// manda avisos: 'ajuda' (copo extra, chamar atendente...) e 'conta' (forma de
+// pagamento/divisão): novo → preparo ("Estou indo") → resolvido.
 const MESA_LOJAS = ['setubal'];
 const _mesas = { alvo: null, slug: null, lista: [], unsub: null, carregou: false, alerta: null };
 const _colMesas = _db.collection('acaise_mesa_pedidos');
@@ -1663,6 +1665,23 @@ function mesaSlugDaUnidade(u) {
 }
 function mesaHora(iso) { try { return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch(e) { return ''; } }
 function mesaMinutos(iso) { return Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000)); }
+
+// A coleção aceita gravação de qualquer celular: nada que vem dela é confiável.
+// Id/mesa só com caracteres simples, números como número, textos cortados.
+function mesaLimpar(id, d) {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return null;
+  const txt = (v, n) => String(v == null ? '' : v).slice(0, n);
+  const num = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
+  return {
+    id, tipo: d.tipo === 'ajuda' || d.tipo === 'conta' ? d.tipo : 'pedido',
+    mesa: txt(d.mesa, 20).replace(/[^0-9A-Za-z]/g, '').slice(0, 6) || '0',
+    nome: txt(d.nome, 40), texto: txt(d.texto, 300), observacao: txt(d.observacao, 200),
+    status: ['novo', 'preparo', 'entregue'].includes(d.status) ? d.status : 'novo',
+    criadoEm: isNaN(Date.parse(d.criadoEm)) ? new Date().toISOString() : new Date(d.criadoEm).toISOString(),
+    itens: (Array.isArray(d.itens) ? d.itens : []).slice(0, 50).map(i => ({ nome: txt(i && i.nome, 120), qtd: num(i && i.qtd), opcoes: txt(i && i.opcoes, 400) })),
+    total: num(d.total)
+  };
+}
 
 function mesasIniciar(alvoId, slug) {
   _mesas.alvo = alvoId;
@@ -1675,7 +1694,7 @@ function mesasIniciar(alvoId, slug) {
     .onSnapshot(snap => {
       const antes = new Set(_mesas.lista.map(p => p.id));
       _mesas.lista = [];
-      snap.forEach(d => _mesas.lista.push({ id: d.id, ...d.data() }));
+      snap.forEach(d => { const p = mesaLimpar(d.id, d.data()); if (p) _mesas.lista.push(p); });
       _mesas.lista.sort((a, b) => String(a.criadoEm).localeCompare(String(b.criadoEm)));
       const novos = _mesas.carregou ? _mesas.lista.filter(p => p.status === 'novo' && !antes.has(p.id)) : [];
       _mesas.carregou = true;
@@ -1710,7 +1729,10 @@ function mesasBipe() {
 function mesasAvisar(novos) {
   mesasBipe();
   if ('Notification' in window && Notification.permission === 'granted') {
-    novos.forEach(p => { try { new Notification(`🍽️ Mesa ${p.mesa}: novo pedido`, { body: (p.itens || []).map(i => `${i.qtd}x ${i.nome}`).join(', '), icon: 'acaise-logo.png' }); } catch(e) {} });
+    novos.forEach(p => {
+      const titulo = p.tipo === 'conta' ? `🧾 Mesa ${p.mesa}: pediu a conta` : p.tipo === 'ajuda' ? `🙋 Mesa ${p.mesa}: precisa de algo` : `🍽️ Mesa ${p.mesa}: novo pedido`;
+      try { new Notification(titulo, { body: p.tipo === 'pedido' ? p.itens.map(i => `${i.qtd}x ${i.nome}`).join(', ') : p.texto, icon: 'acaise-logo.png' }); } catch(e) {}
+    });
   }
 }
 async function mesasAtivarAvisos() {
@@ -1736,17 +1758,41 @@ function mesasCardPedido(p, botoes) {
   </div>`;
 }
 
+// Aviso do cliente (precisa de algo / pediu a conta): diz com o que chegar na mesa
+function mesasCardAviso(p) {
+  const conta = p.tipo === 'conta', min = mesaMinutos(p.criadoEm), indo = p.status === 'preparo';
+  const cor = conta ? '#5B2D8E' : '#E65100';
+  const pedidos = _mesas.lista.filter(x => x.tipo === 'pedido' && x.mesa === p.mesa);
+  const total = pedidos.reduce((s, x) => s + x.total, 0);
+  return `<div style="background:${conta ? '#F5F0FB' : '#FFF3E0'};border:2px solid ${indo ? '#E0D7EE' : cor};border-radius:10px;padding:12px;margin-bottom:10px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+      <div style="font-size:20px;font-weight:800;color:${cor}">${conta ? '🧾' : '🙋'} Mesa ${escHtml(p.mesa)}${p.nome ? ` <span style="font-size:14px;font-weight:600;color:#333">· ${escHtml(p.nome)}</span>` : ''}</div>
+      <div class="small" style="${!indo && min >= 2 ? 'color:#C62828;font-weight:700' : ''}">${mesaHora(p.criadoEm)} · há ${min} min${indo ? ' · 🏃 a caminho' : ''}</div>
+    </div>
+    <div style="font-size:17px;font-weight:700;margin:8px 0">${conta ? 'Pediu a conta: ' : ''}${escHtml(p.texto || (conta ? 'forma não informada' : 'Chamou o atendente'))}</div>
+    ${conta ? `<div class="small" style="margin-bottom:8px">${pedidos.length ? `${pedidos.length} pedido(s) pelo QR · ${fmtBRL(total)} pelo cardápio. Confira e leve a conta do TOTVS.` : 'Sem pedido aberto pelo QR: confira a mesa no TOTVS.'}${pedidos.some(x => x.status !== 'entregue') ? ' <b style="color:#C62828">Ainda tem pedido não entregue.</b>' : ''}</div>` : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      ${indo ? '' : `<button class="btn" onclick="mesasMudar('${p.id}','preparo')">🏃 Estou indo</button>`}
+      ${conta && pedidos.length ? `<button class="btn" style="background:#2E7D32" onclick="mesasFecharConta('${p.mesa}')">💰 Conta paga — liberar mesa</button>`
+        : `<button class="btn" style="background:#2E7D32" onclick="mesasMudar('${p.id}','resolvido')">✅ Resolvido</button>`}
+    </div>
+  </div>`;
+}
+
 function mesasRender() {
   const el = document.getElementById(_mesas.alvo);
   if (!el || !_mesas.slug) return;
-  const novos = _mesas.lista.filter(p => p.status === 'novo');
-  const preparo = _mesas.lista.filter(p => p.status === 'preparo');
+  const pedidosAbertos = _mesas.lista.filter(p => p.tipo === 'pedido');
+  const avisos = _mesas.lista.filter(p => p.tipo !== 'pedido');
+  const novos = pedidosAbertos.filter(p => p.status === 'novo');
+  const preparo = pedidosAbertos.filter(p => p.status === 'preparo');
+  const pendentes = _mesas.lista.filter(p => p.status === 'novo').length;
   const contas = {};
-  _mesas.lista.forEach(p => { (contas[p.mesa] = contas[p.mesa] || []).push(p); });
+  pedidosAbertos.forEach(p => { (contas[p.mesa] = contas[p.mesa] || []).push(p); });
   const mesasOrd = Object.keys(contas).sort((a, b) => (parseInt(a) || 0) - (parseInt(b) || 0) || a.localeCompare(b));
   const avisoOk = 'Notification' in window && Notification.permission === 'granted';
   const b = document.getElementById(currentRole === 'admin' ? 'tabBtnMesas' : 'tabBtnMesasLoja');
-  if (b) b.innerHTML = '🍽️ Pedidos na Mesa' + (novos.length ? ` <span class="tab-badge">${novos.length}</span>` : '');
+  if (b) b.innerHTML = '🍽️ Pedidos na Mesa' + (pendentes ? ` <span class="tab-badge">${pendentes}</span>` : '');
   el.innerHTML = `
     <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin:12px 0">
       <h3 style="margin:0">🍽️ Pedidos na mesa — ${escHtml(_mesas.slug === 'setubal' ? 'Setúbal' : _mesas.slug)}</h3>
@@ -1755,7 +1801,10 @@ function mesasRender() {
         <button class="btn btn-secondary btn-xs" onclick="mesasQrCodes()">🖨️ QR Codes das mesas</button>
       </div>
     </div>
-    <p class="small" style="margin-top:0">Deixe esta tela aberta. Pedido novo toca um aviso (e repete a cada 30 s até alguém lançar).</p>
+    <p class="small" style="margin-top:0">Deixe esta tela aberta. Pedido ou chamado novo toca um aviso (e repete a cada 30 s até alguém assumir).</p>
+
+    <h4 style="margin:16px 0 8px;color:#E65100">🔔 Chamados das mesas (${avisos.length})</h4>
+    ${avisos.length ? avisos.map(mesasCardAviso).join('') : '<p class="small">Nenhuma mesa chamando.</p>'}
 
     <h4 style="margin:16px 0 8px;color:#C62828">🆕 Novos (${novos.length})</h4>
     ${novos.length ? novos.map(p => mesasCardPedido(p,
@@ -1777,7 +1826,7 @@ function mesasRender() {
         <div style="display:flex;justify-content:space-between"><b style="font-size:17px">Mesa ${escHtml(m)}</b><b>${fmtBRL(total)}</b></div>
         <div class="small" style="margin:4px 0 8px">${ps.length} pedido(s)${pendente ? ' · ainda tem pedido em andamento' : ''}</div>
         <div style="font-size:13px;margin-bottom:8px">${ps.flatMap(p => (p.itens || []).map(i => `${i.qtd}x ${escHtml(i.nome)}`)).join('<br>')}</div>
-        <button class="btn btn-xs" onclick="mesasFecharConta('${escHtml(m)}')">💰 Conta paga — liberar mesa</button>
+        <button class="btn btn-xs" onclick="mesasFecharConta('${m}')">💰 Conta paga — liberar mesa</button>
       </div>`; }).join('')}</div>` : '<p class="small">Nenhuma mesa com conta aberta.</p>'}
     <p class="small" style="margin-top:14px">O valor mostrado é o do cardápio digital; quem manda no preço cobrado é o TOTVS.</p>`;
 }
@@ -1794,14 +1843,15 @@ async function mesasCancelar(id) {
   catch(e) { alert('Não consegui cancelar: ' + e.message); }
 }
 async function mesasFecharConta(mesa) {
-  const ps = _mesas.lista.filter(p => String(p.mesa) === String(mesa));
+  const todos = _mesas.lista.filter(p => p.mesa === String(mesa)); // pedidos e chamados da mesa
+  const ps = todos.filter(p => p.tipo === 'pedido');
   if (!ps.length) return;
   const total = ps.reduce((s, p) => s + (Number(p.total) || 0), 0);
   const pendente = ps.some(p => p.status !== 'entregue');
   if (!confirm(`Mesa ${mesa}: ${ps.length} pedido(s), ${fmtBRL(total)} pelo cardápio.${pendente ? '\n\n⚠️ Ainda tem pedido não entregue nesta mesa.' : ''}\n\nConfirmar que a conta foi paga e liberar a mesa?`)) return;
   try {
     const batch = _db.batch(), agora = new Date().toISOString();
-    ps.forEach(p => batch.update(_colMesas.doc(p.id), { status: 'fechado', fechadoEm: agora, atualizadoPor: currentUser || '' }));
+    todos.forEach(p => batch.update(_colMesas.doc(p.id), { status: 'fechado', fechadoEm: agora, atualizadoPor: currentUser || '' }));
     await batch.commit();
   } catch(e) { alert('Não consegui fechar a conta: ' + e.message); }
 }
@@ -1819,7 +1869,7 @@ async function mesasQrCodes() {
   for (let i = 1; i <= n; i++) {
     const url = `${base}?loja=${encodeURIComponent(_mesas.slug)}&mesa=${i}`;
     const q = qrcode(0, 'M'); q.addData(url); q.make();
-    cartoes.push(`<div class="c"><img src="acaise-logo.png" class="l"><div class="t">Faça seu pedido pelo celular</div>${q.createImgTag(6, 8)}<div class="m">MESA ${i}</div><div class="s">Aponte a câmera para o código · pague no caixa ao sair</div></div>`);
+    cartoes.push(`<div class="c"><img src="acaise-logo.png" class="l"><div class="t">Peça, chame o atendente e feche a conta pelo celular</div>${q.createImgTag(6, 8)}<div class="m">MESA ${i}</div><div class="s">Aponte a câmera do celular para o código</div></div>`);
   }
   const w = window.open('', '_blank');
   if (!w) { alert('O navegador bloqueou a janela. Permita pop-ups para este site e tente de novo.'); return; }
