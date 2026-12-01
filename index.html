@@ -1031,7 +1031,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.11.27-1";
+const APP_VERSION = "2026.12.01-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -6368,7 +6368,7 @@ function calcularLoteProducao(base, batidas, caixas) {
   const kgBatida = ficha.insumos.reduce((s, i) => s + i.qtdPadrao, 0);
   return {
     base, nomeBase: ficha.nome, batidas, caixas, insumos,
-    kgEntrou, kgTotal, custoTotal, custoPorCaixa, custoKg: custoPorCaixa / PESO_CAIXA,
+    kgEntrou, kgTotal, custoTotal, custoPorCaixa, custoKg: custoPorCaixa / PESO_CAIXA, custoPorBatida: batidas > 0 ? custoTotal / batidas : 0,
     rendimentoPct: kgEntrou > 0 ? +((kgTotal / kgEntrou) * 100).toFixed(1) : 0,
     caixasPorBatida: batidas > 0 ? +(caixas / batidas).toFixed(2) : 0,
     caixasEsperadasPorBatida: +(kgBatida / PESO_CAIXA).toFixed(2),
@@ -6435,6 +6435,7 @@ function calcularCustoProducao() {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px">
         ${box('Rendimento', prodNum(c.caixasPorBatida, 2) + ' cx/batida', corRend, true)}
         ${box('Custo por caixa', prodR$(c.custoPorCaixa), '#5B2D8E', true)}
+        ${box('Custo por batida', prodR$(c.custoPorBatida), '#5B2D8E', true)}
         ${box('Custo total', prodR$(c.custoTotal))}
         ${box('Custo por kg', prodR$(c.custoKg))}
         ${box('Margem por caixa', prodR$(c.margemBruta) + ' (' + c.margemPct.toFixed(1) + '%)', corMarg)}
@@ -6512,7 +6513,7 @@ async function salvarProducao() {
       if (item) await ajustarSaldoAtomico({ [item.id]: l.caixas });
       await saveDocument(`producao:${Date.now()}_${l.base}`, lote);
       await registrarLog('Produção',
-        `${c.nomeBase} — ${l.batidas} batida(s) → ${l.caixas}cx de 8kg (${prodNum(c.caixasPorBatida, 2)} cx/batida) — Custo ${prodR$(c.custoPorCaixa)}/cx — estoque atualizado`,
+        `${c.nomeBase} — ${l.batidas} batida(s) → ${l.caixas}cx de 8kg (${prodNum(c.caixasPorBatida, 2)} cx/batida) — Batida ${prodR$(c.custoPorBatida)} — Custo ${prodR$(c.custoPorCaixa)}/cx — estoque atualizado`,
         responsavel, 'Central');
       feitos.push(`${l.caixas}cx de ${c.nomeBase} (${prodR$(c.custoPorCaixa)}/cx)`);
     }
@@ -6564,7 +6565,7 @@ async function carregarHistoricoProducao() {
     const custo = ls.reduce((s, l) => s + (Number(l.custoTotal) || 0), 0);
     return `<div style="flex:1;min-width:200px;background:#F5F0FB;border-radius:8px;padding:10px 14px">
       <div style="font-weight:700;color:#5B2D8E">${f.nome} — este mês</div>
-      <div class="small">${cx} caixas${bat ? ` · ${bat} batidas · ${prodNum(cx / bat, 2)} cx/batida` : ''} · custo médio ${prodR$(cx ? custo / cx : 0)}/cx</div>
+      <div class="small">${cx} caixas${bat ? ` · ${bat} batidas · ${prodNum(cx / bat, 2)} cx/batida` : ''} · custo médio ${prodR$(cx ? custo / cx : 0)}/cx${bat ? ` · ${prodR$(custo / bat)}/batida` : ''}</div>
     </div>`;
   }).join('');
 
@@ -6572,6 +6573,7 @@ async function carregarHistoricoProducao() {
     `<div style="overflow-x:auto"><table><thead><tr>
     <th>Data</th><th>Açaí</th><th style="text-align:center">Batidas</th><th style="text-align:center">Caixas</th>
     <th style="text-align:right">Cx/batida</th>
+    <th style="text-align:right">Custo/batida</th>
     <th style="text-align:right">Custo açaí (R$/kg)</th>
     <th style="text-align:right">Custo/cx</th>
     <th style="text-align:right">Margem %</th>
@@ -6587,6 +6589,7 @@ async function carregarHistoricoProducao() {
       <td style="text-align:center">${l.batidas ? prodNum(l.batidas, 1) : '<span class="small">—</span>'}</td>
       <td style="text-align:center">${l.caixas}cx${l.excedente > 0 ? ' +' + l.excedente + 'kg' : ''}</td>
       <td style="text-align:right">${l.caixasPorBatida ? prodNum(l.caixasPorBatida, 2) : '<span class="small">—</span>'}</td>
+      <td style="text-align:right">${l.batidas ? prodR$(l.custoTotal / l.batidas) : '<span class="small">—</span>'}</td>
       <td style="text-align:right">${l.custoAcaiKg === undefined ? '<span class="small">—</span>' : prodR$(l.custoAcaiKg)}</td>
       <td style="text-align:right">${prodR$(l.custoPorCaixa)}</td>
       <td style="text-align:right;font-weight:700;color:${corMargem}">${Number(l.margemPct || 0).toFixed(1)}%</td>
