@@ -582,6 +582,13 @@
     <div id="tabCadastros" class="hidden">
       <p class="small">Cadastre novas unidades, produtos e categorias. Tudo que for cadastrado aqui entra no sistema automaticamente.</p>
 
+      <!-- PEDIDO DE INAUGURAÇÃO -->
+      <div style="background:#E8F5E9;border-radius:8px;padding:16px;margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div><h4 style="margin:0 0 4px;color:#2E7D32">🎉 Pedido de inauguração (enxoval)</h4>
+          <div class="small">Monta o 1º pedido de uma loja nova a partir do 1º pedido de outra (ex.: PAULISTA), com os preços de hoje. Você confere e lança.</div></div>
+        <button class="btn" style="background:#2E7D32" onclick="abrirPedidoInauguracao()">Montar pedido</button>
+      </div>
+
       <!-- NOVA UNIDADE -->
       <div style="background:#EDE7F6;border-radius:8px;padding:16px;margin-bottom:20px">
         <h4 style="margin:0 0 12px;color:#5B2D8E">🏪 Cadastrar nova unidade</h4>
@@ -1043,7 +1050,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.01-3";
+const APP_VERSION = "2026.12.03-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1893,7 +1900,7 @@ async function mesasQrCodes() {
 const AGENDA_MAPA = {
   'BOA VIAGEM': 'Boa Viagem', 'BV 2': 'Bv2', 'D. LINDÚ': 'Dona Lindu', 'JAQUEIRA': 'Jaqueira', 'FPS': 'FPS',
   'CARUARU': 'Caruaru', 'PIEDADE': 'Piedade', 'GRAÇAS II': 'Graças', 'PORTO': 'Porto de Galinhas',
-  'C. DOURADA': 'Costa Dourada', 'PAULISTA': 'Paulista', 'C. GRANDE': 'Campina Grande'
+  'C. DOURADA': 'Costa Dourada', 'PAULISTA': 'Paulista', 'C. GRANDE': 'Campina Grande', 'SETÚBAL': 'Setúbal'
 };
 const AGENDA_LOJAS = ['Rede (todas as lojas)', 'Boa Viagem', 'Bv2', 'Dona Lindu', 'Jaqueira', 'FPS', 'Caruaru', 'Piedade',
   'Graças', 'Porto de Galinhas', 'Costa Dourada', 'Paulista', 'Campina Grande', 'Setúbal', 'Play Pizza'];
@@ -2123,7 +2130,8 @@ async function agendaExcluir() {
 const SUPERV_MAPA = {
   'BOA VIAGEM': 'boaviagem', 'BV 2': 'bv2', 'C. GRANDE': 'campinagrande', 'CARUARU': 'caruaru',
   'C. DOURADA': 'costadourada', 'D. LINDÚ': 'donalindu', 'FPS': 'fps', 'GRAÇAS II': 'gracas',
-  'JAQUEIRA': 'parquejaqueira', 'PAULISTA': 'paulista', 'PIEDADE': 'piedade', 'PORTO': 'portodegalinhas'
+  'JAQUEIRA': 'parquejaqueira', 'PAULISTA': 'paulista', 'PIEDADE': 'piedade', 'PORTO': 'portodegalinhas',
+  'SETÚBAL': 'setubal'
 };
 const SUPERV_GRUPOS = [
   ['operacao', 'Operação e Atendimento'], ['limpeza', 'Limpeza e Padronização Visual'], ['estoque', 'Estoque e CMV'],
@@ -3382,6 +3390,180 @@ function switchAdminTab(tab) {
   if (tab === 'supervisoes') { iniciarSupervisoes(); }
   if (tab === 'agenda') { agendaIniciar('agendaPainelAdmin'); }
   if (tab === 'mesas') { mesasIniciar('mesasPainelAdmin', MESA_LOJAS[0]); } else if (currentRole === 'admin') { mesasParar(); }
+}
+
+// ─── PEDIDO DE INAUGURAÇÃO (ENXOVAL) ────────────────────────────────────────
+// Sugere o 1º pedido de uma loja nova copiando o 1º pedido de outra (ex.: o
+// enxoval da PAULISTA), com os PREÇOS DE HOJE. A franqueadora confere/ajusta
+// as quantidades na tela e só então lança — vira um pedido normal (não
+// despachado) da loja nova, que segue para romaneio → separação → despacho.
+const INAUG_SUBST = { 'PA92X': 'PA92', 'Emba_1786632522871': 'EMB303' }; // itens antigos que mudaram de código
+let _inaug = null;
+
+function inaugPreco(id) {
+  const it = Object.values(CATALOGO).flat().find(x => x.id === id);
+  if (!it) return 0;
+  return Number(itemState[id]?.venda || it.preco) || 0;
+}
+
+async function abrirPedidoInauguracao() {
+  const data = await loadAllData();
+  await loadExtraUnidades();
+  const primeiros = {};
+  Object.entries(data).forEach(([k, v]) => {
+    if (!k.startsWith('pedido:')) return;
+    let p; try { p = typeof v === 'string' ? JSON.parse(v) : v; } catch(e) { return; }
+    if (!p || !p.unidade || !p.itens || !p.dataEnvio) return;
+    const atual = primeiros[p.unidade];
+    if (!atual || new Date(p.dataEnvio) < new Date(atual.dataEnvio)) primeiros[p.unidade] = { ...p, _storageKey: k };
+  });
+  const ativas = nomesUnidadesAtivas().filter(u => !isUnidadeInterna(u) && !UNIDADES_CLIENTES.includes(u));
+  const semPedido = ativas.filter(u => !primeiros[u]);
+  const destino = ativas.find(u => normalizarTexto(u).replace(/[^a-z0-9]/g, '') === 'setubal') || semPedido[0] || ativas[0];
+  _inaug = { primeiros, ativas, destino, base: primeiros['PAULISTA'] ? 'PAULISTA' : Object.keys(primeiros)[0], qtds: {}, fora: [], todos: false };
+  inaugCarregarBase();
+  let ov = document.getElementById('inaugOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'inaugOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:flex-start;justify-content:center;padding:20px;overflow-y:auto';
+    document.body.appendChild(ov);
+  }
+  ov.style.display = 'flex';
+  inaugRender();
+}
+
+function inaugCarregarBase() {
+  const b = _inaug.primeiros[_inaug.base];
+  _inaug.qtds = {}; _inaug.fora = [];
+  if (!b) return;
+  const flat = Object.values(CATALOGO).flat();
+  Object.entries(b.itens).forEach(([id0, i]) => {
+    const id = flat.some(x => x.id === id0) ? id0 : INAUG_SUBST[id0];
+    if (id && flat.some(x => x.id === id)) _inaug.qtds[id] = (_inaug.qtds[id] || 0) + (Number(i.qtd) || 0);
+    else _inaug.fora.push(`${i.qtd}x ${i.nome}`);
+  });
+  const desc = `${b.numeroPedido || ''} de ${new Date(b.dataEnvio).toLocaleDateString('pt-BR')}`;
+  _inaug.obs = `PEDIDO DE ENXOVAL — INAUGURAÇÃO ${_inaug.destino}.\nSugestão baseada no 1º pedido da ${_inaug.base} (${desc}).` +
+    (b.observacao ? `\n\nObservação daquele pedido:\n${b.observacao}` : '');
+}
+
+function inaugTotal() {
+  return Object.entries(_inaug.qtds).reduce((s, [id, q]) => s + q * inaugPreco(id), 0);
+}
+
+function inaugRender() {
+  const ov = document.getElementById('inaugOverlay');
+  if (!ov || !_inaug) return;
+  const b = _inaug.primeiros[_inaug.base];
+  let linhas = '';
+  Object.entries(CATALOGO).forEach(([cat, itens]) => {
+    const vis = itens.filter(it => _inaug.todos || (_inaug.qtds[it.id] || 0) > 0);
+    if (!vis.length) return;
+    linhas += `<tr><td colspan="4" style="background:#EDE7F6;font-weight:700;color:#5B2D8E;padding:6px 8px">${escHtml(cat)}</td></tr>`;
+    vis.forEach(it => {
+      const st = itemState[it.id] || {};
+      const q = _inaug.qtds[it.id] || 0, pr = inaugPreco(it.id);
+      const avisos = [st.disponivel === false ? '<span style="color:#C62828">indisponível no catálogo</span>' : '',
+        st.restritoUnidades && st.restritoUnidades.length ? `<span style="color:#E65100">restrito a ${escHtml(st.restritoUnidades.join(', '))}</span>` : '',
+        !pr ? '<span style="color:#C62828">sem preço</span>' : ''].filter(Boolean).join(' · ');
+      linhas += `<tr style="${q > 0 ? '' : 'opacity:.6'}">
+        <td style="padding:4px 8px">${escHtml(it.nome)}${avisos ? `<div class="small">${avisos}</div>` : ''}</td>
+        <td style="padding:4px 8px;text-align:right;white-space:nowrap">${fmtBRL(pr)}</td>
+        <td style="padding:4px 8px;text-align:center"><input type="number" min="0" step="1" value="${q}" style="width:64px;text-align:center" oninput="inaugMudarQtd('${it.id}', this.value)"></td>
+        <td style="padding:4px 8px;text-align:right;white-space:nowrap" id="inaugSub_${it.id}">${q > 0 ? fmtBRL(q * pr) : '—'}</td>
+      </tr>`;
+    });
+  });
+  const nItens = Object.values(_inaug.qtds).filter(q => q > 0).length;
+  ov.innerHTML = `<div style="background:#fff;border-radius:12px;max-width:820px;width:100%;padding:20px;box-shadow:0 8px 30px rgba(0,0,0,.25)">
+    <div class="flex-between" style="gap:8px;flex-wrap:wrap">
+      <h3 style="margin:0;color:#5B2D8E">🎉 Pedido de inauguração (enxoval)</h3>
+      <button class="btn btn-secondary" onclick="inaugFechar()">✕ Fechar</button>
+    </div>
+    <p class="small" style="margin:6px 0 14px">Sugestão copiada do 1º pedido de outra loja, com os <strong>preços de hoje</strong>. Confira e ajuste as quantidades. Nada é gravado até você clicar em <strong>Lançar pedido</strong>; depois ele aparece na lista de pedidos para romaneio, separação e despacho.</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+      <div class="field"><label>Loja nova (quem recebe)</label>
+        <select onchange="_inaug.destino=this.value;inaugCarregarBase();inaugRender()">${_inaug.ativas.map(u => `<option ${u === _inaug.destino ? 'selected' : ''}>${escHtml(u)}</option>`).join('')}</select></div>
+      <div class="field"><label>Copiar o 1º pedido de</label>
+        <select onchange="_inaug.base=this.value;inaugCarregarBase();inaugRender()">${Object.keys(_inaug.primeiros).sort().map(u => { const p = _inaug.primeiros[u]; return `<option value="${escHtml(u)}" ${u === _inaug.base ? 'selected' : ''}>${escHtml(u)} — ${escHtml(p.numeroPedido || '')} (${new Date(p.dataEnvio).toLocaleDateString('pt-BR')}) · ${fmtBRL(p.total || 0)}</option>`; }).join('')}</select></div>
+    </div>
+    ${_inaug.fora.length ? `<div style="background:#FFF3E0;border-radius:8px;padding:8px 12px;margin:8px 0" class="small">⚠️ Itens do pedido-base que não existem mais no catálogo (não entram): ${escHtml(_inaug.fora.join(', '))}</div>` : ''}
+    <label class="small" style="display:flex;align-items:center;gap:6px;margin:10px 0;cursor:pointer"><input type="checkbox" style="width:auto;margin:0" ${_inaug.todos ? 'checked' : ''} onchange="_inaug.todos=this.checked;inaugRender()"> Mostrar todos os itens do catálogo (para acrescentar o que não estava no pedido-base)</label>
+    <div style="max-height:52vh;overflow-y:auto;border:1px solid #E0D7EE;border-radius:8px">
+      <table style="width:100%;border-collapse:collapse;font-size:14px">
+        <thead><tr style="position:sticky;top:0;background:#fff"><th style="text-align:left;padding:6px 8px">Item</th><th style="text-align:right;padding:6px 8px">Preço</th><th style="padding:6px 8px">Qtd</th><th style="text-align:right;padding:6px 8px">Subtotal</th></tr></thead>
+        <tbody>${linhas || '<tr><td colspan="4" style="padding:12px">Nenhum item.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px">
+      <div class="field"><label>Responsável pelo pedido</label><input type="text" id="inaugResp" value="FRANQUEADORA - ENXOVAL"></div>
+      <div class="field" style="display:flex;align-items:flex-end;justify-content:flex-end"><div style="font-size:20px;font-weight:800;color:#5B2D8E"><span id="inaugNItens">${nItens}</span> itens · <span id="inaugTotal">${fmtBRL(inaugTotal())}</span></div></div>
+    </div>
+    <div class="field"><label>Observação (vai no pedido e no romaneio)</label><textarea id="inaugObs" rows="5" style="width:100%">${escHtml(_inaug.obs || '')}</textarea></div>
+    <p class="small">Bonificação de inauguração: lance o pedido cheio e aplique o desconto no romaneio, na hora de despachar (como foi na PAULISTA).</p>
+    <div id="inaugMsg" class="small" style="margin:6px 0"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+      <button class="btn btn-secondary" onclick="inaugFechar()">Cancelar</button>
+      <button class="btn" id="inaugBtnLancar" style="background:#2E7D32" onclick="inaugLancar()">✅ Lançar pedido para ${escHtml(_inaug.destino)}</button>
+    </div>
+  </div>`;
+}
+
+function inaugMudarQtd(id, v) {
+  const q = Math.max(0, parseFloat(String(v).replace(',', '.')) || 0);
+  _inaug.qtds[id] = q;
+  const sub = document.getElementById('inaugSub_' + id);
+  if (sub) sub.textContent = q > 0 ? fmtBRL(q * inaugPreco(id)) : '—';
+  document.getElementById('inaugTotal').textContent = fmtBRL(inaugTotal());
+  document.getElementById('inaugNItens').textContent = Object.values(_inaug.qtds).filter(x => x > 0).length;
+}
+
+function inaugFechar() {
+  const ov = document.getElementById('inaugOverlay');
+  if (ov) ov.style.display = 'none';
+  _inaug = null;
+}
+
+async function inaugLancar() {
+  if (!_inaug) return;
+  const msg = document.getElementById('inaugMsg');
+  const destino = _inaug.destino;
+  const nomeResponsavel = (document.getElementById('inaugResp').value || '').trim() || 'FRANQUEADORA - ENXOVAL';
+  const observacao = (document.getElementById('inaugObs').value || '').trim();
+  const flat = Object.values(CATALOGO).flat();
+  const itens = {};
+  Object.entries(_inaug.qtds).forEach(([id, q]) => {
+    if (!(q > 0)) return;
+    const it = flat.find(x => x.id === id); if (!it) return;
+    const preco = inaugPreco(id);
+    itens[id] = { nome: it.nome, qtd: q, preco, total: +(q * preco).toFixed(2) };
+  });
+  if (!Object.keys(itens).length) { msg.style.color = '#C62828'; msg.textContent = 'Nenhum item com quantidade.'; return; }
+  const total = +Object.values(itens).reduce((s, i) => s + i.total, 0).toFixed(2);
+  if (!confirm(`Lançar o pedido de inauguração?\n\nLoja: ${destino}\nItens: ${Object.keys(itens).length}\nTotal: ${fmtBRL(total)}\n\nEle entra como pedido normal (não despachado).`)) return;
+  const btn = document.getElementById('inaugBtnLancar');
+  btn.disabled = true; msg.style.color = '#555'; msg.textContent = 'Lançando...';
+  try {
+    const weekKey = await getCurrentWeekKey();
+    const numeroPedido = await gerarNumeroPedido();
+    const key = `pedido:${weekKey}:${destino}:${Date.now()}`;
+    const b = _inaug.primeiros[_inaug.base];
+    const pedido = {
+      numeroPedido, unidade: destino, nomeResponsavel, observacao, semana: weekKey,
+      dataEnvio: new Date().toISOString(), tipoEntrega: 'Entrega', urgencia: false, prazoAjusteAte: null,
+      total, itens, itensAvulsos: [], despachado: false, dataDespacho: null,
+      inauguracao: { base: _inaug.base, pedidoBase: (b && b.numeroPedido) || '', lancadoPor: _funcaoAdmin || 'admin' },
+      _key: key
+    };
+    await saveDocument(key, pedido);
+    try { await registrarLog('Pedido', `🎉 Pedido de inauguração ${numeroPedido} lançado para ${destino} (base: 1º pedido da ${_inaug.base}) — R$ ${total.toFixed(2).replace('.', ',')}`, 'Franqueadora', destino); } catch(e) {}
+    inaugFechar();
+    try { await loadAdminData(true); } catch(e) {}
+    if (confirm(`✅ Pedido ${numeroPedido} lançado para ${destino}.\n\nAbrir o romaneio agora?`)) abrirRomaneio({ ...pedido, _storageKey: key });
+  } catch(e) {
+    btn.disabled = false; msg.style.color = '#C62828'; msg.textContent = 'Erro ao lançar: ' + e.message;
+  }
 }
 
 // ─── CADASTROS ───────────────────────────────────────────────────────────────
