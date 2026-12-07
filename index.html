@@ -1050,7 +1050,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.03-1";
+const APP_VERSION = "2026.12.07-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -2801,7 +2801,9 @@ async function carregarMeusPedidos() {
         if (editavel) {
           botaoAjustar = `<button class="btn btn-secondary btn-xs" style="margin-top:8px" onclick="editarPedidoLoja(${idx})">✏️ Ajustar pedido</button>`;
         } else {
-          botaoAjustar = `<span class="small" style="margin-top:8px;display:inline-block;color:#C62828">🔒 Prazo de ajuste encerrado</span>`;
+          botaoAjustar = p.editadoPelaFranqueadora
+            ? `<span class="small" style="margin-top:8px;display:inline-block;color:#5B2D8E">🔒 Pedido em separação pela franqueadora. Para mudar algo, fale com a franqueadora.</span>`
+            : `<span class="small" style="margin-top:8px;display:inline-block;color:#C62828">🔒 Prazo de ajuste encerrado</span>`;
         }
       }
       if (rec || pedidoPedeConfirmacao(p)) botaoAjustar += htmlRecebimentoLoja(rec, idx);
@@ -3180,6 +3182,10 @@ function renderPainelRecebimentos() {
 // unidades sem cronograma fixo (prazoAjusteAte nulo) só travam ao despachar.
 function podeEditarPedido(p) {
   if (p.despachado) return false;
+  // A franqueadora já mexeu no pedido (romaneio/inauguração): o formulário da
+  // loja só mostra os itens do catálogo DELA, e salvar dali apagava o resto
+  // (foi o que zerou parte do enxoval da Setúbal em 07/12/2026).
+  if (p.editadoPelaFranqueadora) return false;
   if (p.urgencia) return true;
   if (!p.prazoAjusteAte) return true;
   return new Date() < new Date(p.prazoAjusteAte);
@@ -3192,9 +3198,10 @@ function editarPedidoLoja(idx) {
   const pedidos = document.getElementById('meusPedidosLista')._pedidos;
   if (!pedidos || !pedidos[idx]) return;
   const p = pedidos[idx];
-  if (!podeEditarPedido(p)) { alert('O prazo de ajuste deste pedido já venceu.'); return; }
+  if (!podeEditarPedido(p)) { alert(p.editadoPelaFranqueadora ? 'Este pedido já está em separação pela franqueadora. Para mudar algo, fale com a franqueadora.' : 'O prazo de ajuste deste pedido já venceu.'); return; }
 
   _editandoPedido = {
+    original: JSON.parse(JSON.stringify(p)),
     key: p._storageKey,
     numeroPedido: p.numeroPedido,
     dataEnvio: p.dataEnvio,
@@ -3553,6 +3560,7 @@ async function inaugLancar() {
       numeroPedido, unidade: destino, nomeResponsavel, observacao, semana: weekKey,
       dataEnvio: new Date().toISOString(), tipoEntrega: 'Entrega', urgencia: false, prazoAjusteAte: null,
       total, itens, itensAvulsos: [], despachado: false, dataDespacho: null,
+      editadoPelaFranqueadora: new Date().toISOString(),
       inauguracao: { base: _inaug.base, pedidoBase: (b && b.numeroPedido) || '', lancadoPor: _funcaoAdmin || 'admin' },
       _key: key
     };
@@ -4420,6 +4428,7 @@ async function salvarEdicaoRomaneio() {
   try {
     // Recalcula total geral do pedido (já considerando desconto, se houver)
     pedidoAtualRomaneio.total = calcularTotalComDesconto(pedidoAtualRomaneio);
+    pedidoAtualRomaneio.editadoPelaFranqueadora = new Date().toISOString(); // trava o "Ajustar" da loja
     await saveDocument(pedidoAtualRomaneio._storageKey, pedidoAtualRomaneio);
     if (_dataCache) _dataCache[pedidoAtualRomaneio._storageKey] = pedidoAtualRomaneio;
     btn.disabled = false;
@@ -7672,6 +7681,14 @@ async function submitOrder(urgencia = false) {
     if (val > 0) itens[item.id] = { nome: item.nome, qtd: val, preco, total: +(val * preco).toFixed(2) };
   });
   const itensAvulsos = coletarItensAvulsosDoFormulario();
+  // Ajuste: itens do pedido que não aparecem no formulário desta loja
+  // (indisponíveis, de outra categoria, cadastrados pela franqueadora) são
+  // mantidos como estavam, em vez de sumirem ao salvar.
+  if (editando && editando.original && editando.original.itens) {
+    Object.entries(editando.original.itens).forEach(([id, it]) => {
+      if (!document.getElementById('qtd_' + id) && !itens[id]) itens[id] = it;
+    });
+  }
 
   if (Object.keys(itens).length === 0 && itensAvulsos.length === 0) {
     msgEl.textContent = "Marque ao menos um item (ou adicione um item fora do catálogo) antes de enviar.";
@@ -7702,7 +7719,25 @@ async function submitOrder(urgencia = false) {
     // Ajuste de um pedido existente: mantém número, data original e chave —
     // só atualiza os campos preenchíveis, sem duplicar o pedido.
     key = editando.key;
+    // Confere o pedido no banco agora: se a franqueadora mexeu nele (ou
+    // despachou) depois que a loja abriu o ajuste, não sobrescreve.
+    try {
+      const snap = await _col.doc(toDocId(key)).get(); // direto do banco, sem cache
+      const atual = snap.exists ? parseValue(snap.data().value) : null;
+      if (atual && (atual.despachado || atual.editadoPelaFranqueadora)) {
+        msgEl.style.color = '#C62828';
+        msgEl.textContent = '🔒 Este pedido já está em separação pela franqueadora e não pode mais ser ajustado aqui. Fale com a franqueadora.';
+        return;
+      }
+    } catch(e) {
+      msgEl.style.color = '#C62828';
+      msgEl.textContent = 'Não foi possível conferir o pedido agora. Verifique a internet e tente de novo.';
+      return;
+    }
+    const orig = { ...(editando.original || {}) };
+    delete orig._storageKey;
     pedido = {
+      ...orig,
       numeroPedido: editando.numeroPedido,
       unidade: currentUser,
       nomeResponsavel,
