@@ -251,6 +251,7 @@
     <div class="tabs" style="margin:12px 0 0">
       <button class="tab-btn active" id="tabBtnFazerPedido" onclick="switchLojaTab('fazerPedido')">📋 Fazer Pedido</button>
       <button class="tab-btn" id="tabBtnMeusPedidos" onclick="switchLojaTab('meusPedidos')">📦 Meus Pedidos</button>
+      <button class="tab-btn" id="tabBtnEstoqueLoja" onclick="switchLojaTab('estoque')" style="display:none">🧮 Contagem de Estoque</button>
       <button class="tab-btn" id="tabBtnAvaliacao" onclick="switchLojaTab('avaliacao')" style="display:none">⭐ Minha Avaliação</button>
       <button class="tab-btn" id="tabBtnAgendaLoja" onclick="switchLojaTab('agenda')" style="display:none">📅 Agenda</button>
       <button class="tab-btn" id="tabBtnMesasLoja" onclick="switchLojaTab('mesas')" style="display:none">🍽️ Pedidos na Mesa</button>
@@ -339,6 +340,11 @@
       <div id="meusPedidosLista"><p class="small">Carregando...</p></div>
     </div><!-- fim lojaTabMeusPedidos -->
 
+    <!-- CONTAGEM DE ESTOQUE DA LOJA (consumo do período + sugestão de pedido) -->
+    <div id="lojaTabEstoque" class="hidden">
+      <div id="estqPainelLoja"></div>
+    </div>
+
     <!-- MINHA AVALIAÇÃO: posição na rede + reputação (supervisões) — só da própria loja -->
     <div id="lojaTabAvaliacao" class="hidden">
       <div id="avaliacaoPainel"><p class="small">Carregando...</p></div>
@@ -388,6 +394,7 @@
       <button class="tab-btn" id="tabBtnCompras" onclick="switchAdminTab('compras')">🛒 Lista de Compras</button>
       <button class="tab-btn" id="tabBtnLog" onclick="switchAdminTab('log')">📋 Log</button>
       <button class="tab-btn" id="tabBtnNotas" onclick="switchAdminTab('notas')">📄 Notas e Boletos</button>
+      <button class="tab-btn" id="tabBtnEstoqueLojas" onclick="switchAdminTab('estoquelojas')">🧮 Estoque das Lojas</button>
       <button class="tab-btn" id="tabBtnFechamentos" onclick="switchAdminTab('fechamentos')">🏪 Acompanhamento Loja Boa Viagem</button>
       <button class="tab-btn" id="tabBtnMargens" onclick="switchAdminTab('margens')">💹 Margem do Galpão</button>
       <button class="tab-btn" id="tabBtnSupervisoes" onclick="switchAdminTab('supervisoes')">🔍 Supervisões</button>
@@ -899,6 +906,15 @@
       <div id="adminNotasPainel"></div>
     </div>
 
+    <!-- ABA: ESTOQUE DAS LOJAS (contagens feitas pelas lojas: consumo e sugestão de pedido) -->
+    <div id="tabEstoqueLojas" class="hidden">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0">
+        <label style="font-weight:600">Loja:</label>
+        <select id="estqUnidadeSel" onchange="iniciarEstoqueLojas()" style="max-width:240px"></select>
+      </div>
+      <div id="estqPainelAdmin"></div>
+    </div>
+
     <!-- ABA: FECHAMENTOS (lê o fechamento diário da Boa Viagem e cruza com os despachos) -->
     <div id="tabFechamentos" class="hidden">
       <div id="fechPainel"></div>
@@ -1050,7 +1066,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.07-3";
+const APP_VERSION = "2026.12.08-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1651,6 +1667,9 @@ function switchLojaTab(tab) {
   document.getElementById('tabBtnAgendaLoja').classList.toggle('active', tab === 'agenda');
   document.getElementById('lojaTabMesas').classList.toggle('hidden', tab !== 'mesas');
   document.getElementById('tabBtnMesasLoja').classList.toggle('active', tab === 'mesas');
+  document.getElementById('lojaTabEstoque').classList.toggle('hidden', tab !== 'estoque');
+  document.getElementById('tabBtnEstoqueLoja').classList.toggle('active', tab === 'estoque');
+  if (tab === 'estoque') estqIniciar('estqPainelLoja', currentUser);
   if (tab === 'meusPedidos') carregarMeusPedidos();
   if (tab === 'avaliacao') carregarMinhaAvaliacao();
   if (tab === 'agenda') agendaIniciar('agendaPainelLoja');
@@ -2145,6 +2164,8 @@ function mostrarAbaAvaliacaoSeTiver() {
   if (b) b.style.display = SUPERV_MAPA[currentUser] ? '' : 'none';
   const ba = document.getElementById('tabBtnAgendaLoja');
   if (ba) ba.style.display = (AGENDA_MAPA[currentUser] || currentUser === 'GALPÃO') ? '' : 'none';
+  const be = document.getElementById('tabBtnEstoqueLoja');
+  if (be) be.style.display = estqLojaTemAba(currentUser) ? '' : 'none';
   const bm = document.getElementById('tabBtnMesasLoja');
   const slugMesa = mesaSlugDaUnidade(currentUser);
   if (bm) bm.style.display = slugMesa ? '' : 'none';
@@ -3375,7 +3396,7 @@ function atualizarAlertaMenu() {
 }
 
 function switchAdminTab(tab) {
-  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Supervisoes','Agenda','Mesas'].forEach(t => {
+  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Supervisoes','Agenda','Mesas','EstoqueLojas'].forEach(t => {
     const el = document.getElementById('tab'+t);
     const btn = document.getElementById('tabBtn'+t);
     if(el) el.classList.toggle('hidden', tab !== t.toLowerCase());
@@ -3397,7 +3418,406 @@ function switchAdminTab(tab) {
   if (tab === 'margens') { iniciarMargens(); }
   if (tab === 'supervisoes') { iniciarSupervisoes(); }
   if (tab === 'agenda') { agendaIniciar('agendaPainelAdmin'); }
+  if (tab === 'estoquelojas') { iniciarEstoqueLojas(); }
   if (tab === 'mesas') { mesasIniciar('mesasPainelAdmin', MESA_LOJAS[0]); } else if (currentRole === 'admin') { mesasParar(); }
+}
+
+// ─── CONTAGEM DE ESTOQUE DA LOJA (dez/2026, começou pela Setúbal) ───────────
+// A loja conta o que tem e o sistema calcula o consumo do período:
+//   consumo = o que tinha na última contagem + o que chegou da central − contagem de agora
+// Sem contagem anterior, o ponto de partida é o pedido de inauguração (enxoval),
+// com estoque zero antes dele. Sugestão de pedido = consumo por dia × dias de
+// cobertura × (1 + margem) − contagem, arredondada para cima (na unidade do
+// catálogo: caixa, pacote, unidade). Fica na coleção SEPARADA acaise_estoque_loja
+// (um doc por contagem, nunca reescrito), fora da `acaise` (não pesa o loadAllData).
+const _colEstq = _db.collection('acaise_estoque_loja');
+const _estq = { unidade: null, alvo: null, ant: null, pedidos: [], marcados: {}, todos: false, hist: [], dias: 1, cobertura: 4, margem: 20, base: null };
+
+function estqLojaTemAba(u) {
+  return !!u && u !== "EVENTOS" && !UNIDADES_CLIENTES.includes(u) && !isUnidadeInterna(u);
+}
+function estqDiaSemHora(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+function estqDifDias(a, b) { return Math.round((estqDiaSemHora(b) - estqDiaSemHora(a)) / 86400000); }
+function estqFmtData(d) { try { return new Date(d).toLocaleDateString('pt-BR'); } catch(e) { return ''; } }
+function estqNum(v) { return (Math.round(v * 100) / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 }); }
+function estqCoberturaPadrao(u) {
+  const dias = (DIAS_ENTREGA[(u || '').toUpperCase().trim()] || []).slice().sort((a, b) => a - b);
+  if (!dias.length) return 7;
+  if (dias.length === 1) return 7;
+  let maior = 0;
+  dias.forEach((d, i) => { const prox = i + 1 < dias.length ? dias[i + 1] : dias[0] + 7; maior = Math.max(maior, prox - d); });
+  return maior;
+}
+// Data em que o pedido chegou (ou deve ter chegado) na loja.
+function estqDataChegada(p) {
+  if (p.inauguracao || p.urgencia) return estqDiaSemHora(p.dataEnvio);
+  const e = calcularProximaEntrega(p.unidade, new Date(p.dataEnvio));
+  return e ? e.dataEntrega : estqDiaSemHora(new Date(new Date(p.dataEnvio).getTime() + 86400000));
+}
+function estqChaveRascunho(u) { return 'acaise_estq_rasc_' + u; }
+
+async function estqCarregarHistorico(u) {
+  const snap = await _colEstq.where('unidade', '==', u).get();
+  const lista = [];
+  snap.forEach(d => { const x = d.data(); x._id = d.id; lista.push(x); });
+  lista.sort((a, b) => String(b.data).localeCompare(String(a.data)));
+  return lista;
+}
+
+async function estqIniciar(alvoId, unidade) {
+  const alvo = document.getElementById(alvoId);
+  if (!alvo) return;
+  alvo.innerHTML = '<p class="small">Carregando estoque e pedidos...</p>';
+  _estq.alvo = alvoId; _estq.unidade = unidade; _estq.todos = false;
+  try {
+    _dataCache = null; // pedidos frescos
+    const dados = await loadAllData();
+    const pedidos = [];
+    Object.keys(dados).filter(k => k.startsWith('pedido:')).forEach(k => {
+      try {
+        const p = parseValue(dados[k]);
+        if (!p || p.unidade !== unidade || !p.dataEnvio) return;
+        p._storageKey = k;
+        p._recebido = !!dados[chaveRecebimento(k)];
+        pedidos.push(p);
+      } catch(e) {}
+    });
+    pedidos.sort((a, b) => new Date(a.dataEnvio) - new Date(b.dataEnvio));
+    _estq.hist = await estqCarregarHistorico(unidade);
+    _estq.ant = _estq.hist[0] || null;
+    const hoje = estqDiaSemHora(new Date());
+
+    // Ponto de partida e pedidos candidatos (entradas do período)
+    let candidatos = [];
+    if (_estq.ant) {
+      const jaContados = new Set(_estq.ant.pedidosNoEstoque || []);
+      const corte = new Date(_estq.ant.data).getTime() - 21 * 86400000;
+      candidatos = pedidos.filter(p => new Date(p.dataEnvio).getTime() > corte && !jaContados.has(p._storageKey)
+        && (new Date(p.dataEnvio) > new Date(_estq.ant.data) || estqDataChegada(p) >= estqDiaSemHora(_estq.ant.data)));
+      _estq.base = { tipo: 'contagem', data: _estq.ant.data, rotulo: `última contagem (${estqFmtData(_estq.ant.data)})` };
+    } else {
+      const inaug = pedidos.find(p => p.inauguracao);
+      if (inaug) {
+        candidatos = pedidos.filter(p => new Date(p.dataEnvio) >= new Date(inaug.dataEnvio));
+        _estq.base = { tipo: 'inauguracao', data: estqDiaSemHora(inaug.dataEnvio).toISOString(), rotulo: `inauguração / enxoval (${estqFmtData(inaug.dataEnvio)})` };
+      } else {
+        _estq.base = null;
+      }
+    }
+    _estq.pedidos = candidatos;
+    _estq.marcados = {};
+    candidatos.forEach(p => {
+      _estq.marcados[p._storageKey] = !!(p.inauguracao || p.despachado || p._recebido || estqDataChegada(p) <= hoje);
+    });
+    _estq.dias = _estq.base ? Math.max(1, estqDifDias(_estq.base.data, new Date())) : 1;
+    _estq.cobertura = estqCoberturaPadrao(unidade);
+    _estq.margem = 20;
+    _estqVersao++;
+    estqRender();
+  } catch(e) {
+    console.error(e);
+    alvo.innerHTML = '<p class="small" style="color:#C62828">Não foi possível carregar a contagem. Verifique a internet e tente de novo.</p>';
+  }
+}
+
+function estqRascunho() {
+  try { return JSON.parse(localStorage.getItem(estqChaveRascunho(_estq.unidade)) || '{}'); } catch(e) { return {}; }
+}
+function estqGuardarRascunho() {
+  const r = { qtd: {}, quem: document.getElementById('estqQuem')?.value || '', obs: document.getElementById('estqObs')?.value || '', em: new Date().toISOString() };
+  document.querySelectorAll('#estqTabela input[data-estq]').forEach(el => { if (el.value !== '') r.qtd[el.dataset.estq] = el.value; });
+  try { localStorage.setItem(estqChaveRascunho(_estq.unidade), JSON.stringify(r)); } catch(e) {}
+}
+
+// Monta a lista de itens: o que tinha na última contagem + o que chegou + (opcional) o catálogo todo
+function estqItens() {
+  const mapa = {};
+  const cats = {};
+  Object.entries(CATALOGO).forEach(([cat, lista]) => lista.forEach(it => { cats[it.id] = cat; }));
+  const add = (id, nome) => {
+    if (!mapa[id]) mapa[id] = { id, nome: nome || id, cat: cats[id] || 'Outros', tinha: 0, recebeu: 0 };
+  };
+  if (_estq.ant && _estq.ant.itens) {
+    Object.entries(_estq.ant.itens).forEach(([id, it]) => { add(id, it.nome); mapa[id].tinha = Number(it.contagem) || 0; });
+  }
+  _estq.pedidos.forEach(p => {
+    if (!_estq.marcados[p._storageKey]) return;
+    Object.entries(p.itens || {}).forEach(([id, it]) => { add(id, it.nome); mapa[id].recebeu += Number(it.qtd) || 0; });
+  });
+  // itens de pedidos ainda não chegados também aparecem (para contar), mas sem somar
+  _estq.pedidos.forEach(p => Object.entries(p.itens || {}).forEach(([id, it]) => add(id, it.nome)));
+  if (_estq.todos) {
+    Object.entries(CATALOGO).forEach(([cat, lista]) => lista.forEach(it => {
+      if (cat === 'Produção / Insumos' && !mapa[it.id]) return;
+      const st = itemState[it.id];
+      if (st && st.disponivel === false && !mapa[it.id]) return;
+      if (!itemNoCatalogoDaUnidade(_estq.unidade, it.id) && !mapa[it.id]) return;
+      add(it.id, it.nome);
+    }));
+  }
+  const ordemCat = Object.keys(CATALOGO);
+  return Object.values(mapa).sort((a, b) => {
+    const ca = ordemCat.indexOf(a.cat), cb = ordemCat.indexOf(b.cat);
+    return (ca < 0 ? 99 : ca) - (cb < 0 ? 99 : cb) || a.nome.localeCompare(b.nome, 'pt-BR');
+  });
+}
+
+function estqCalcLinha(it, contagemTxt) {
+  const temContagem = contagemTxt !== '' && contagemTxt != null && !isNaN(parseFloat(String(contagemTxt).replace(',', '.')));
+  const contagem = temContagem ? parseFloat(String(contagemTxt).replace(',', '.')) : null;
+  if (!temContagem || !_estq.base) return { contagem, consumo: null, porDia: null, sugestao: null };
+  const consumo = it.tinha + it.recebeu - contagem;
+  const porDia = consumo / Math.max(1, _estq.dias);
+  const precisa = Math.max(0, porDia) * _estq.cobertura * (1 + _estq.margem / 100) - contagem;
+  const sugestao = precisa > 0.05 ? Math.ceil(precisa - 0.05) : 0;
+  return { contagem, consumo, porDia, sugestao };
+}
+
+function estqRender() {
+  const alvo = document.getElementById(_estq.alvo);
+  if (!alvo) return;
+  const rasc = estqRascunho();
+  const itens = estqItens();
+  const ehLoja = currentRole === 'loja';
+  const temRasc = rasc.qtd && Object.keys(rasc.qtd).length;
+
+  const pedidosHtml = _estq.pedidos.length ? _estq.pedidos.map(p => {
+    const chegada = estqDataChegada(p);
+    const status = p.despachado ? 'despachado' : p._recebido ? 'recebimento confirmado' : p.inauguracao ? 'enxoval' : `entrega prevista ${estqFmtData(chegada)}`;
+    return `<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:4px 0;cursor:pointer">
+      <input type="checkbox" style="width:auto" ${_estq.marcados[p._storageKey] ? 'checked' : ''} onchange="estqMarcarPedido('${escHtml(p._storageKey)}', this.checked)">
+      <span><strong>${escHtml(p.numeroPedido || '—')}</strong> • feito em ${estqFmtData(p.dataEnvio)} • ${Object.keys(p.itens || {}).length} itens • <span class="small">${status}</span></span>
+    </label>`;
+  }).join('') : '<p class="small">Nenhum pedido no período.</p>';
+
+  let linhas = '';
+  let catAtual = null;
+  itens.forEach(it => {
+    if (it.cat !== catAtual) {
+      catAtual = it.cat;
+      linhas += `<tr><td colspan="7" style="background:#F5F0FB;color:#5B2D8E;font-weight:700;font-size:12px;padding:6px 8px">${escHtml(catAtual)}</td></tr>`;
+    }
+    const val = rasc.qtd && rasc.qtd[it.id] != null ? rasc.qtd[it.id] : '';
+    linhas += `<tr data-linha="${escHtml(it.id)}">
+      <td style="padding:6px 8px">${escHtml(it.nome)}</td>
+      <td style="text-align:center">${_estq.base ? estqNum(it.tinha) : '—'}</td>
+      <td style="text-align:center">${_estq.base ? estqNum(it.recebeu) : '—'}</td>
+      <td style="text-align:center"><input type="number" step="any" min="0" inputmode="decimal" data-estq="${escHtml(it.id)}" value="${escHtml(val)}" oninput="estqAtualizarLinha(this)" style="width:80px;text-align:center;padding:6px"></td>
+      <td style="text-align:center" class="estq-consumo"></td>
+      <td style="text-align:center" class="estq-dia"></td>
+      <td style="text-align:center;font-weight:700;color:#5B2D8E" class="estq-sug"></td>
+    </tr>`;
+  });
+
+  const histHtml = _estq.hist.length ? _estq.hist.slice(0, 15).map((h, i) => `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #eee;padding:6px 0;font-size:13px;flex-wrap:wrap">
+      <span>📦 ${new Date(h.data).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} • contou: ${escHtml(h.quem || '—')} • ${Object.keys(h.itens || {}).length} itens</span>
+      <button class="btn btn-secondary btn-xs" onclick="estqVerContagem(${i})">Ver</button>
+    </div>`).join('') : '<p class="small">Nenhuma contagem salva ainda.</p>';
+
+  alvo.innerHTML = `
+    <div style="background:#5B2D8E;color:#fff;border-radius:10px;padding:14px 16px;margin:12px 0">
+      <div style="font-size:17px;font-weight:700">📦 Contagem de Estoque — ${escHtml(_estq.unidade)}</div>
+      <div style="font-size:12px;opacity:.9;margin-top:4px">Conte tudo o que está na loja (freezer, câmara, estoque seco) e digite na coluna <strong>Contagem agora</strong>, na mesma unidade do pedido (caixa, pacote, unidade). Pode usar meio: 1,5. Item em branco = não contado.</div>
+    </div>
+
+    ${_estq.base ? `
+    <div style="background:#F5F0FB;border-radius:8px;padding:10px 12px;margin-bottom:10px;font-size:13px">
+      <div>Ponto de partida: <strong>${escHtml(_estq.base.rotulo)}</strong>${_estq.base.tipo === 'inauguracao' ? ' — antes dele o estoque era zero' : ''}.</div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;align-items:center">
+        <label style="display:flex;gap:6px;align-items:center">Dias de operação no período <input type="number" min="1" step="1" value="${_estq.dias}" onchange="estqMudarParam('dias', this.value)" style="width:60px;padding:4px"></label>
+        <label style="display:flex;gap:6px;align-items:center">Pedido deve durar (dias) <input type="number" min="1" step="1" value="${_estq.cobertura}" onchange="estqMudarParam('cobertura', this.value)" style="width:60px;padding:4px"></label>
+        <label style="display:flex;gap:6px;align-items:center">Margem de segurança (%) <input type="number" min="0" step="5" value="${_estq.margem}" onchange="estqMudarParam('margem', this.value)" style="width:60px;padding:4px"></label>
+      </div>
+      <details style="margin-top:8px"><summary style="cursor:pointer;color:#5B2D8E;font-weight:600">Pedidos que entram na conta (${_estq.pedidos.filter(p => _estq.marcados[p._storageKey]).length} de ${_estq.pedidos.length}) — desmarque o que ainda NÃO chegou na loja</summary>${pedidosHtml}</details>
+    </div>` : `
+    <div style="background:#FFF8E1;border-left:4px solid #F57F17;border-radius:6px;padding:10px 12px;margin-bottom:10px;font-size:13px">
+      Esta é a <strong>primeira contagem</strong> da loja: ainda não há ponto de partida para calcular o consumo. Salve a contagem de hoje; a partir da próxima, o sistema mostra o consumo e a sugestão de pedido.
+    </div>`}
+
+    ${temRasc ? `<p class="small" style="color:#2E7D32">✏️ Rascunho recuperado (${new Date(rasc.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}). Nada se perde se fechar a tela antes de salvar.</p>` : ''}
+
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
+      <input type="text" id="estqBusca" placeholder="🔍 Buscar item" oninput="estqFiltrar(this.value)" style="flex:1;min-width:160px;padding:8px">
+      <button class="btn btn-secondary btn-xs" onclick="estqMostrarTodos()">${_estq.todos ? '➖ Só itens que vieram nos pedidos' : '➕ Mostrar todos os itens do catálogo'}</button>
+    </div>
+    <div style="overflow-x:auto">
+      <table id="estqTabela" style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead><tr style="background:#5B2D8E;color:#fff">
+          <th style="padding:8px;text-align:left">Item</th>
+          <th title="Contagem anterior (ou zero antes do enxoval)">Tinha</th>
+          <th title="O que chegou da central no período">Chegou</th>
+          <th>Contagem agora</th>
+          <th title="Tinha + chegou − contagem">Consumo</th>
+          <th>Por dia</th>
+          <th>Sugestão de pedido</th>
+        </tr></thead>
+        <tbody>${linhas || '<tr><td colspan="7" class="small" style="padding:10px">Nenhum item. Use “Mostrar todos os itens do catálogo”.</td></tr>'}</tbody>
+      </table>
+    </div>
+    <div id="estqResumo" class="small" style="margin:8px 0"></div>
+
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+      <input type="text" id="estqQuem" placeholder="Quem contou (nome)" value="${escHtml(rasc.quem || '')}" oninput="estqGuardarRascunho()" style="flex:1;min-width:180px;padding:8px">
+      <input type="text" id="estqObs" placeholder="Observação (opcional)" value="${escHtml(rasc.obs || '')}" oninput="estqGuardarRascunho()" style="flex:2;min-width:200px;padding:8px">
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+      <button class="btn" onclick="estqSalvar()" style="padding:12px 20px">💾 Salvar contagem</button>
+      ${ehLoja && _estq.base ? `<button class="btn btn-secondary" onclick="estqLevarParaPedido()" style="padding:12px 20px">🛒 Levar sugestão para “Fazer Pedido”</button>` : ''}
+      <button class="btn btn-secondary" onclick="estqIniciar('${_estq.alvo}', _estq.unidade)">🔄 Atualizar</button>
+    </div>
+    <div id="estqMsg" class="small" style="margin-top:8px"></div>
+    <p class="small" style="margin-top:10px;color:#777">Consumo = o que tinha + o que chegou − a contagem de agora. Sugestão = consumo por dia × dias que o pedido deve durar × margem − o que já tem, arredondado para cima. É uma sugestão: confira antes de pedir. Consumo negativo indica contagem ou entrega a conferir.</p>
+
+    <div style="margin-top:18px">
+      <div style="font-weight:700;color:#5B2D8E;margin-bottom:6px">Contagens salvas</div>
+      ${histHtml}
+      <div id="estqVerHist"></div>
+    </div>`;
+  document.querySelectorAll('#estqTabela input[data-estq]').forEach(el => estqAtualizarLinha(el, true));
+  estqResumo();
+}
+
+function estqAtualizarLinha(el, semSalvar) {
+  const tr = el.closest('tr');
+  const it = _estqItensCache()[el.dataset.estq];
+  if (!tr || !it) return;
+  const c = estqCalcLinha(it, el.value);
+  const consEl = tr.querySelector('.estq-consumo'), diaEl = tr.querySelector('.estq-dia'), sugEl = tr.querySelector('.estq-sug');
+  if (c.consumo == null) { consEl.textContent = ''; diaEl.textContent = ''; sugEl.textContent = ''; consEl.style.color = ''; }
+  else {
+    consEl.textContent = estqNum(c.consumo) + (c.consumo < 0 ? ' ⚠️' : '');
+    consEl.style.color = c.consumo < 0 ? '#C62828' : '';
+    consEl.title = c.consumo < 0 ? 'Negativo: conferir a contagem ou se chegou algo que não está nos pedidos' : '';
+    diaEl.textContent = estqNum(Math.max(0, c.porDia));
+    sugEl.textContent = c.sugestao > 0 ? c.sugestao : '—';
+  }
+  if (!semSalvar) { estqGuardarRascunho(); estqResumo(); }
+}
+let _estqCache = null;
+function _estqItensCache() {
+  if (!_estqCache || _estqCache._v !== _estqVersao) { _estqCache = { _v: _estqVersao }; estqItens().forEach(i => { _estqCache[i.id] = i; }); }
+  return _estqCache;
+}
+let _estqVersao = 0;
+
+function estqResumo() {
+  const inputs = [...document.querySelectorAll('#estqTabela input[data-estq]')];
+  const contados = inputs.filter(el => el.value !== '').length;
+  const sugs = [...document.querySelectorAll('#estqTabela .estq-sug')].filter(el => /^\d/.test(el.textContent)).length;
+  const r = document.getElementById('estqResumo');
+  if (r) r.innerHTML = `Contados: <strong>${contados} de ${inputs.length}</strong> itens${_estq.base ? ` • ${sugs} itens com sugestão de pedido` : ''}`;
+}
+
+function estqFiltrar(txt) {
+  const t = normalizarTexto(txt || '');
+  document.querySelectorAll('#estqTabela tbody tr[data-linha]').forEach(tr => {
+    tr.style.display = !t || normalizarTexto(tr.cells[0].textContent).includes(t) ? '' : 'none';
+  });
+}
+function estqMarcarPedido(chave, marcado) { estqGuardarRascunho(); _estq.marcados[chave] = marcado; _estqVersao++; estqRender(); }
+function estqMostrarTodos() { estqGuardarRascunho(); _estq.todos = !_estq.todos; _estqVersao++; estqRender(); }
+function estqMudarParam(nome, v) {
+  estqGuardarRascunho();
+  const n = parseFloat(v);
+  if (nome === 'dias') _estq.dias = Math.max(1, Math.round(n) || 1);
+  if (nome === 'cobertura') _estq.cobertura = Math.max(1, Math.round(n) || 1);
+  if (nome === 'margem') _estq.margem = Math.max(0, n || 0);
+  estqRender();
+}
+
+async function estqSalvar() {
+  const msg = document.getElementById('estqMsg');
+  const quem = (document.getElementById('estqQuem')?.value || '').trim();
+  if (!quem) { msg.style.color = '#C62828'; msg.textContent = 'Informe quem fez a contagem.'; document.getElementById('estqQuem')?.focus(); return; }
+  const cache = _estqItensCache();
+  const itens = {};
+  document.querySelectorAll('#estqTabela input[data-estq]').forEach(el => {
+    if (el.value === '') return;
+    const it = cache[el.dataset.estq];
+    if (!it) return;
+    const c = estqCalcLinha(it, el.value);
+    if (c.contagem == null || c.contagem < 0) return;
+    itens[it.id] = { nome: it.nome, contagem: c.contagem, tinha: it.tinha, chegou: it.recebeu,
+      consumo: c.consumo == null ? null : +c.consumo.toFixed(3), sugestao: c.sugestao };
+  });
+  const n = Object.keys(itens).length;
+  if (!n) { msg.style.color = '#C62828'; msg.textContent = 'Nenhum item contado.'; return; }
+  const total = document.querySelectorAll('#estqTabela input[data-estq]').length;
+  if (n < total && !confirm(`Foram contados ${n} de ${total} itens. Os itens em branco ficam como "não contados" (não entram no consumo). Salvar assim mesmo?`)) return;
+  const doc = {
+    unidade: _estq.unidade, data: new Date().toISOString(), quem, obs: (document.getElementById('estqObs')?.value || '').trim(),
+    lancadoPor: currentRole === 'loja' ? currentUser : 'Franqueadora',
+    base: _estq.base ? { tipo: _estq.base.tipo, data: _estq.base.data } : null,
+    dias: _estq.dias, cobertura: _estq.cobertura, margem: _estq.margem,
+    pedidosNoEstoque: _estq.pedidos.filter(p => _estq.marcados[p._storageKey]).map(p => p._storageKey)
+      .concat(_estq.ant ? (_estq.ant.pedidosNoEstoque || []) : []).slice(-60),
+    itens, criadoEm: firebase.firestore.FieldValue.serverTimestamp()
+  };
+  msg.style.color = '#555'; msg.textContent = 'Salvando...';
+  try {
+    const id = toDocId(_estq.unidade) + '_' + Date.now();
+    await _colEstq.doc(id).set(doc); // doc novo, nunca sobrescreve outra contagem
+    try { localStorage.removeItem(estqChaveRascunho(_estq.unidade)); } catch(e) {}
+    try { await registrarLog('Estoque da loja', `Contagem de estoque salva (${n} itens, contou: ${quem})`, currentUser, _estq.unidade); } catch(e) {}
+    alert(`✅ Contagem salva (${n} itens). Ela passa a ser o ponto de partida da próxima contagem.`);
+    estqIniciar(_estq.alvo, _estq.unidade);
+  } catch(e) {
+    console.error(e);
+    msg.style.color = '#C62828'; msg.textContent = 'Erro ao salvar. O que foi digitado continua guardado neste aparelho; tente de novo.';
+  }
+}
+
+function estqLevarParaPedido() {
+  const sugs = [];
+  document.querySelectorAll('#estqTabela tr[data-linha]').forEach(tr => {
+    const s = parseInt(tr.querySelector('.estq-sug')?.textContent, 10);
+    if (s > 0) sugs.push({ id: tr.dataset.linha, nome: tr.cells[0].textContent, qtd: s });
+  });
+  if (!sugs.length) { alert('Nenhum item com sugestão de pedido.'); return; }
+  if (!confirm(`Colocar ${sugs.length} itens sugeridos na tela "Fazer Pedido"? As quantidades desses itens serão substituídas pela sugestão (os outros itens não mudam). Você confere antes de enviar.`)) return;
+  const fora = [];
+  sugs.forEach(s => {
+    const el = document.getElementById('qtd_' + s.id);
+    if (el) el.value = s.qtd; else fora.push(`${s.nome}: ${s.qtd}`);
+  });
+  try { updateOrderTotal(); } catch(e) {}
+  switchLojaTab('fazerPedido');
+  if (fora.length) alert('Estes itens não estão no seu catálogo de pedido (fale com a franqueadora):\n\n' + fora.join('\n'));
+}
+
+function estqVerContagem(i) {
+  const h = _estq.hist[i];
+  const alvo = document.getElementById('estqVerHist');
+  if (!h || !alvo) return;
+  const linhas = Object.values(h.itens || {}).sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR')).map(it => `
+    <tr><td style="padding:4px 6px">${escHtml(it.nome)}</td><td style="text-align:center">${it.tinha != null ? estqNum(it.tinha) : '—'}</td>
+    <td style="text-align:center">${it.chegou != null ? estqNum(it.chegou) : '—'}</td><td style="text-align:center;font-weight:700">${estqNum(it.contagem)}</td>
+    <td style="text-align:center;${it.consumo < 0 ? 'color:#C62828' : ''}">${it.consumo != null ? estqNum(it.consumo) : '—'}</td>
+    <td style="text-align:center;color:#5B2D8E;font-weight:700">${it.sugestao > 0 ? it.sugestao : '—'}</td></tr>`).join('');
+  alvo.innerHTML = `<div style="border:1px solid #ddd;border-radius:8px;padding:10px;margin-top:10px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><strong>Contagem de ${new Date(h.data).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} — contou: ${escHtml(h.quem || '—')}</strong>
+    <button class="btn btn-secondary btn-xs" onclick="document.getElementById('estqVerHist').innerHTML=''">Fechar</button></div>
+    ${h.obs ? `<div class="small" style="margin:4px 0">💬 ${escHtml(h.obs)}</div>` : ''}
+    <div class="small">${h.base ? `Período de ${h.dias} dias; pedido para ${h.cobertura} dias; margem ${h.margem}%.` : 'Primeira contagem (sem consumo).'}</div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px">
+      <thead><tr style="background:#F5F0FB"><th style="text-align:left;padding:4px 6px">Item</th><th>Tinha</th><th>Chegou</th><th>Contagem</th><th>Consumo</th><th>Sugestão</th></tr></thead>
+      <tbody>${linhas}</tbody></table></div></div>`;
+  alvo.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// Franqueadora: escolhe a loja e vê/faz a contagem
+function iniciarEstoqueLojas() {
+  const sel = document.getElementById('estqUnidadeSel');
+  if (!sel) return;
+  if (!sel.options.length) {
+    nomesUnidadesAtivas().filter(estqLojaTemAba).forEach(u => {
+      const o = document.createElement('option'); o.value = u; o.textContent = u; sel.appendChild(o);
+    });
+    const setu = [...sel.options].find(o => normalizarTexto(o.value).includes('setubal'));
+    if (setu) sel.value = setu.value;
+  }
+  estqIniciar('estqPainelAdmin', sel.value);
 }
 
 // ─── PEDIDO DE INAUGURAÇÃO (ENXOVAL) ────────────────────────────────────────
