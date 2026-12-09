@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.08-1";
+const APP_VERSION = "2026.12.09-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -3474,7 +3474,7 @@ async function estqIniciar(alvoId, unidade) {
   alvo.innerHTML = '<p class="small">Carregando...</p>';
   _estq.alvo = alvoId; _estq.unidade = unidade;
   try {
-    _dataCache = null; // pedidos frescos
+    // usa os dados já carregados no login (reler o banco inteiro custa ~2.800 leituras)
     const dados = await loadAllData();
     const pedidos = [];
     Object.keys(dados).filter(k => k.startsWith('pedido:')).forEach(k => {
