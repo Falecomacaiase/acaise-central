@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.09-1";
+const APP_VERSION = "2026.12.09-2";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -3759,6 +3759,7 @@ function estqAdmRender() {
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0 8px">
           <strong style="color:#5B2D8E;font-size:16px">${escHtml(_estqAdm.loja)}</strong>
           <select onchange="_estqAdm.idx=+this.value;estqAdmRender()" style="max-width:320px">${opcoes}</select>
+          <button class="btn" onclick="estqAdmPedido()" style="padding:8px 14px">🛒 Transformar em pedido</button>
         </div>
         <div class="small" style="margin-bottom:6px">Contou: <strong>${escHtml(c.quem || '—')}</strong> • ${Object.keys(c.itens || {}).length} itens${c.entregaSeguinte ? ` • sugestão para segurar até ${estqFmtDiaSemana(c.entregaSeguinte)}` : ''}</div>
         <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
@@ -3774,6 +3775,92 @@ function estqAdmRender() {
     <div style="margin-top:14px"><button class="btn btn-secondary btn-xs" onclick="iniciarEstoqueLojas()">🔄 Atualizar</button></div>`;
 }
 function estqAdmAbrir(u) { _estqAdm.loja = u; _estqAdm.idx = 0; estqAdmRender(); }
+
+// Franqueadora: transforma a sugestão de uma contagem em pedido da loja.
+// Abre a lista com a sugestão já preenchida (editável); "Lançar" grava um
+// pedido normal, não despachado, travado para ajuste da loja (editadoPelaFranqueadora).
+let _estqPed = null;
+function estqAdmPedido() {
+  const lista = _estqAdm.todas.filter(c => c.unidade === _estqAdm.loja);
+  const c = lista[_estqAdm.idx];
+  if (!c) return;
+  const flat = Object.values(CATALOGO).flat();
+  const itens = Object.entries(c.itens || {}).filter(([id]) => flat.some(x => x.id === id))
+    .map(([id, it]) => ({ id, nome: it.nome, tem: it.contagem, qtd: it.sugestao > 0 ? it.sugestao : 0, preco: inaugPreco(id) }))
+    .sort((a, b) => (b.qtd > 0) - (a.qtd > 0) || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+  _estqPed = { unidade: c.unidade, contagemId: c._id, contagemData: c.data, itens };
+  let ov = document.getElementById('estqPedOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'estqPedOverlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;display:flex;align-items:flex-start;justify-content:center;padding:20px;overflow-y:auto';
+    document.body.appendChild(ov);
+  }
+  const linhas = itens.map((it, i) => `<tr style="border-bottom:1px solid #eee${it.qtd > 0 ? '' : ';color:#999'}">
+    <td style="padding:6px 8px">${escHtml(it.nome)}</td>
+    <td style="text-align:center">${estqNum(it.tem)}</td>
+    <td style="text-align:center"><input type="number" min="0" step="any" value="${it.qtd}" oninput="_estqPed.itens[${i}].qtd=parseFloat(this.value)||0;estqPedTotal()" style="width:70px;text-align:center;padding:5px"></td>
+    <td style="text-align:right;padding-right:8px">${fmtBRL(it.preco)}</td></tr>`).join('');
+  ov.style.display = 'flex';
+  ov.innerHTML = `<div style="background:#fff;border-radius:12px;max-width:720px;width:100%;padding:20px">
+    <div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0;color:#5B2D8E">🛒 Pedido da ${escHtml(c.unidade)} pela contagem</h3>
+    <button class="btn btn-secondary btn-xs" onclick="document.getElementById('estqPedOverlay').style.display='none'">✕ Fechar</button></div>
+    <p class="small" style="margin:6px 0 12px">Contagem de ${estqFmtDataHora(c.data)} (${escHtml(c.quem || '—')}). A sugestão já vem preenchida; ajuste o que quiser. Itens com 0 não entram. Nada é gravado até clicar em <strong>Lançar pedido</strong>.</p>
+    <div style="overflow-x:auto;max-height:55vh;overflow-y:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+      <thead><tr style="background:#5B2D8E;color:#fff;position:sticky;top:0"><th style="text-align:left;padding:6px 8px">Item</th><th>Tem na loja</th><th>Pedir</th><th style="text-align:right;padding-right:8px">Preço</th></tr></thead>
+      <tbody>${linhas}</tbody></table></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding:10px 12px;background:#F5F0FB;border-radius:8px;font-weight:700">
+      <span id="estqPedResumo"></span><span id="estqPedTotal"></span></div>
+    <input type="text" id="estqPedObs" placeholder="Observação do pedido (opcional)" style="width:100%;padding:8px;margin-top:10px">
+    <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
+      <button class="btn" id="estqPedBtn" onclick="estqPedLancar()" style="padding:12px 20px">✅ Lançar pedido</button>
+    </div>
+    <div id="estqPedMsg" class="small" style="margin-top:8px"></div></div>`;
+  estqPedTotal();
+}
+function estqPedTotal() {
+  if (!_estqPed) return;
+  const com = _estqPed.itens.filter(i => i.qtd > 0);
+  const total = com.reduce((s, i) => s + i.qtd * i.preco, 0);
+  const r = document.getElementById('estqPedResumo'), t = document.getElementById('estqPedTotal');
+  if (r) r.textContent = `${com.length} itens`;
+  if (t) t.textContent = fmtBRL(total);
+}
+async function estqPedLancar() {
+  if (!_estqPed) return;
+  const msg = document.getElementById('estqPedMsg');
+  const destino = _estqPed.unidade;
+  const itens = {};
+  _estqPed.itens.forEach(i => { if (i.qtd > 0) itens[i.id] = { nome: i.nome, qtd: i.qtd, preco: i.preco, total: +(i.qtd * i.preco).toFixed(2) }; });
+  if (!Object.keys(itens).length) { msg.style.color = '#C62828'; msg.textContent = 'Nenhum item com quantidade.'; return; }
+  const total = +Object.values(itens).reduce((s, i) => s + i.total, 0).toFixed(2);
+  if (!confirm(`Lançar o pedido?\n\nLoja: ${destino}\nItens: ${Object.keys(itens).length}\nTotal: ${fmtBRL(total)}\n\nEle entra como pedido normal (não despachado) e a loja não consegue alterar.`)) return;
+  const btn = document.getElementById('estqPedBtn');
+  btn.disabled = true; msg.style.color = '#555'; msg.textContent = 'Lançando...';
+  try {
+    const weekKey = await getCurrentWeekKey();
+    const numeroPedido = await gerarNumeroPedido();
+    const key = `pedido:${weekKey}:${destino}:${Date.now()}`;
+    const obs = (document.getElementById('estqPedObs').value || '').trim();
+    const pedido = {
+      numeroPedido, unidade: destino, nomeResponsavel: 'FRANQUEADORA - PELA CONTAGEM DE ESTOQUE',
+      observacao: obs || `Pedido montado pela franqueadora a partir da contagem de estoque de ${estqFmtDataHora(_estqPed.contagemData)}.`,
+      semana: weekKey, dataEnvio: new Date().toISOString(), tipoEntrega: 'Entrega', urgencia: false, prazoAjusteAte: null,
+      total, itens, itensAvulsos: [], despachado: false, dataDespacho: null,
+      editadoPelaFranqueadora: new Date().toISOString(),
+      origemContagem: { id: _estqPed.contagemId, data: _estqPed.contagemData, lancadoPor: _funcaoAdmin || 'admin' },
+      _key: key
+    };
+    await saveDocument(key, pedido);
+    try { await registrarLog('Pedido', `🛒 Pedido ${numeroPedido} lançado para ${destino} a partir da contagem de estoque — R$ ${total.toFixed(2).replace('.', ',')}`, 'Franqueadora', destino); } catch(e) {}
+    document.getElementById('estqPedOverlay').style.display = 'none';
+    _estqPed = null;
+    try { await loadAdminData(true); } catch(e) {}
+    if (confirm(`✅ Pedido ${numeroPedido} lançado para ${destino}.\n\nAbrir o romaneio agora?`)) abrirRomaneio({ ...pedido, _storageKey: key });
+  } catch(e) {
+    btn.disabled = false; msg.style.color = '#C62828'; msg.textContent = 'Erro ao lançar: ' + e.message;
+  }
+}
 
 // ─── PEDIDO DE INAUGURAÇÃO (ENXOVAL) ────────────────────────────────────────
 // Sugere o 1º pedido de uma loja nova copiando o 1º pedido de outra (ex.: o
