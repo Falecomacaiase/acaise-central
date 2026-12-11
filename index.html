@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.09-2";
+const APP_VERSION = "2026.12.11-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1121,8 +1121,8 @@ function getPrazoBoletoUnidade(unidade) {
 
 // ─── PRAZOS DE ENTREGA E AJUSTE DE PEDIDO ──────────────────────────────────────
 // Dias da semana em que cada unidade recebe entrega (0=domingo ... 6=sábado).
-// Regra: pedidos e ajustes de quantidade só são permitidos até às 21h da véspera
-// da próxima entrega (ex: entrega quinta ⇒ prazo quarta 21h). Depois disso, só
+// Regra: pedidos e ajustes de quantidade só são permitidos até às 18h da véspera
+// da próxima entrega (ex: entrega quinta ⇒ prazo quarta 18h). Depois disso, só
 // PEDIDO URGÊNCIA (retirada no mesmo dia, sem prazo fixo).
 // Unidades que não aparecem aqui (ex: CABO, que retira quando quiser, ou
 // qualquer unidade ainda sem cronograma definido) não têm prazo — pode
@@ -1140,10 +1140,36 @@ const DIAS_ENTREGA = {
   'BOA VIAGEM': [1, 4],
   'SETÚBAL': [1, 4],        // igual à Boa Viagem: pede dom → recebe seg; pede qua → recebe qui
 };
-const HORA_LIMITE_AJUSTE = 21; // 21h da véspera da entrega
+const HORA_LIMITE_AJUSTE = 18; // 18h da véspera da entrega (era 21h até 11/12/2026)
+
+// Pedido feito DEPOIS do horário (18h da véspera) para a entrega de amanhã
+// (ou de hoje, se for de madrugada): não é bloqueado, mas fica EM ANÁLISE —
+// só entra na entrega pedida se a franqueadora aceitar; se não, vai na próxima.
+// Retorna { entrega, limite } ou null (dentro do horário / loja sem dia fixo).
+function pedidoForaDoHorario(unidade, agora) {
+  agora = agora || new Date();
+  const dias = DIAS_ENTREGA[(unidade || '').toUpperCase().trim()];
+  if (!dias || !dias.length) return null;
+  const candidatos = agora.getHours() < 6 ? [0, 1] : [1];
+  for (const add of candidatos) {
+    const d = new Date(agora); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + add);
+    if (!dias.includes(d.getDay())) continue;
+    const limite = new Date(d); limite.setDate(limite.getDate() - 1); limite.setHours(HORA_LIMITE_AJUSTE, 0, 0, 0);
+    if (agora.getTime() >= limite.getTime()) return { entrega: d, limite };
+  }
+  return null;
+}
+function fmtDiaEntrega(d) { const x = new Date(d); return `${DIAS_SEMANA_NOMES[x.getDay()]}, ${x.toLocaleDateString('pt-BR')}`; }
+function htmlSeloForaHorario(p) {
+  const f = p && p.foraDoHorario;
+  if (!f) return '';
+  if (f.status === 'aceito') return `<span class="badge" style="margin-left:6px;background:#E8F5E9;color:#2E7D32">✅ Fora do horário — liberado p/ ${escHtml(fmtDiaEntrega(f.entregaPedida))}</span>`;
+  if (f.status === 'recusado') return `<span class="badge" style="margin-left:6px;background:#ECEFF1;color:#455A64">📅 Fora do horário — vai na próxima entrega</span>`;
+  return `<span class="badge" style="margin-left:6px;background:#FFF3E0;color:#E65100">⏳ Fora do horário — EM ANÁLISE</span>`;
+}
 
 // Retorna { dataEntrega: Date, prazoAjuste: Date } com a PRÓXIMA entrega desta
-// unidade cujo prazo de ajuste (21h da véspera) ainda não passou — ou null se a
+// unidade cujo prazo de ajuste (18h da véspera) ainda não passou — ou null se a
 // unidade não tiver cronograma fixo cadastrado em DIAS_ENTREGA.
 function calcularProximaEntrega(unidade, agora) {
   agora = agora || new Date();
@@ -2832,6 +2858,7 @@ async function carregarMeusPedidos() {
             <strong style="color:#5B2D8E">${p.numeroPedido||'—'}</strong>
             ${statusBadge}
             ${p.urgencia?'<span style="background:#FFEBEE;color:#C62828;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700;margin-left:4px">🚨 URGÊNCIA</span>':''}
+            ${p.despachado ? '' : htmlSeloForaHorario(p)}
           </div>
           <div style="font-size:12px;color:#777">${data}</div>
         </div>
@@ -3195,7 +3222,7 @@ function renderPainelRecebimentos() {
 }
 
 // Um pedido pode ser ajustado enquanto não tiver sido despachado e, se for um
-// pedido comum (não urgência) com prazo definido, enquanto o prazo (21h da
+// pedido comum (não urgência) com prazo definido, enquanto o prazo (18h da
 // véspera da entrega) ainda não tiver vencido. Pedidos urgência e pedidos de
 // unidades sem cronograma fixo (prazoAjusteAte nulo) só travam ao despachar.
 function podeEditarPedido(p) {
@@ -7093,7 +7120,7 @@ function alternarTodasCategorias() {
 const DIAS_SEMANA_NOMES = ['domingo','segunda-feira','terça-feira','quarta-feira','quinta-feira','sexta-feira','sábado'];
 
 // Mostra, no topo da tela de pedido, a próxima entrega da unidade e o horário
-// limite (21h da véspera) para lançar ou ajustar o pedido dessa entrega.
+// limite (18h da véspera) para lançar ou ajustar o pedido dessa entrega.
 function renderPrazoPedidoBanner() {
   const el = document.getElementById('avisoPrazoPedido');
   if (!el) return;
@@ -7110,7 +7137,9 @@ function renderPrazoPedidoBanner() {
   const nomeEntrega = DIAS_SEMANA_NOMES[info.dataEntrega.getDay()];
   const dPrazo = info.prazoAjuste.toLocaleDateString('pt-BR');
   const nomePrazo = DIAS_SEMANA_NOMES[info.prazoAjuste.getDay()];
-  el.innerHTML = `<span style="font-size:13px;color:#5B2D8E">⏱ Sua próxima entrega: <strong>${nomeEntrega}, ${dEntrega}</strong>. Lance ou ajuste seu pedido até <strong>21h de ${nomePrazo}, ${dPrazo}</strong> — pedimos pelo menos 24h de antecedência pra conseguirmos organizar a separação. Hoje contamos com apenas <strong>1 carro</strong> para todas as rotas, então pedidos com antecedência ajudam a manter sua loja 100% abastecida. Depois do prazo, só é possível <strong>PEDIDO URGÊNCIA</strong> (retirada no mesmo dia, apenas para não faltar item em loja).</span>`;
+  const atraso = pedidoForaDoHorario(currentUser);
+  const avisoAtraso = atraso ? `<div style="margin-bottom:8px;padding:10px 12px;background:#FFF3E0;border-left:4px solid #E65100;border-radius:6px;font-size:13px;color:#BF360C"><strong>⚠️ O horário de pedidos para a entrega de ${fmtDiaEntrega(atraso.entrega)} terminou às 18h.</strong> Se enviar agora, o pedido fica <strong>EM ANÁLISE</strong> e só entra nessa entrega se a franqueadora liberar. Se não for liberado, segue na próxima entrega.</div>` : '';
+  el.innerHTML = avisoAtraso + `<span style="font-size:13px;color:#5B2D8E">⏱ Sua próxima entrega: <strong>${nomeEntrega}, ${dEntrega}</strong>. Lance ou ajuste seu pedido até <strong>18h de ${nomePrazo}, ${dPrazo}</strong> — pedimos pelo menos 24h de antecedência pra conseguirmos organizar a separação. Hoje contamos com apenas <strong>1 carro</strong> para todas as rotas, então pedidos com antecedência ajudam a manter sua loja 100% abastecida. Depois do prazo, só é possível <strong>PEDIDO URGÊNCIA</strong> (retirada no mesmo dia, apenas para não faltar item em loja).</span>`;
 }
 
 // Ajusta a tela "Fazer Pedido" pra unidades internas (GALPÃO): mantém o catálogo
@@ -8161,7 +8190,18 @@ async function submitOrder(urgencia = false) {
   // Reforço do prazo de entrega no ato da confirmação — não se aplica a
   // urgência (que já é a exceção pra quando falta algo na hora) nem a
   // unidades internas (GALPÃO), que não têm rota de entrega.
-  if (!urgencia && !isUnidadeInterna(currentUser)) {
+  const atrasoPedido = (!urgencia && !editando && !isUnidadeInterna(currentUser)) ? pedidoForaDoHorario(currentUser) : null;
+  if (atrasoPedido) {
+    const prox = calcularProximaEntrega(currentUser);
+    const ok = confirm(
+      "⚠️ PEDIDO FORA DO HORÁRIO\n\n" +
+      `O horário para pedidos da entrega de ${fmtDiaEntrega(atrasoPedido.entrega)} terminou às 18h de ${fmtDiaEntrega(atrasoPedido.limite)}.\n\n` +
+      "Seu pedido ficará EM ANÁLISE e só será incluído nessa entrega se a FRANQUEADORA liberar (depende da separação e de ter os produtos).\n\n" +
+      `Se não for liberado, ele segue na próxima entrega${prox ? ` (${fmtDiaEntrega(prox.dataEntrega)})` : ''}.\n\n` +
+      "Para não acontecer de novo: faça o pedido até as 18h da véspera da entrega.\n\nEnviar mesmo assim?"
+    );
+    if (!ok) { msgEl.style.color = '#555'; msgEl.textContent = "Envio cancelado."; return; }
+  } else if (!urgencia && !isUnidadeInterna(currentUser)) {
     const confirmaPrazo = confirm(
       "⏱ Lembrete: sua entrega acontece em até 48h após o envio do pedido.\n\n" +
       "Hoje contamos com apenas 1 carro para todas as rotas, então pedidos feitos com antecedência ajudam a manter sua loja sempre abastecida.\n\n" +
@@ -8236,6 +8276,7 @@ async function submitOrder(urgencia = false) {
       despachado: false,
       dataDespacho: null
     };
+    if (atrasoPedido) pedido.foraDoHorario = { status: 'analise', entregaPedida: atrasoPedido.entrega.toISOString(), limite: atrasoPedido.limite.toISOString() };
     // Sempre usa timestamp para evitar sobrescrever pedidos anteriores
     key = `pedido:${weekKey}:${currentUser}:${Date.now()}`;
   }
@@ -8254,7 +8295,10 @@ async function submitOrder(urgencia = false) {
       ? `✅ Pedido ${numeroPedido} ajustado com sucesso!`
       : (urgencia
           ? `🚨 Pedido urgência ${numeroPedido} enviado!`
-          : `✅ Pedido ${numeroPedido} enviado! Prazo: até 48h.`);
+          : pedido.foraDoHorario && pedido.foraDoHorario.status === 'analise'
+            ? `⏳ Pedido ${numeroPedido} enviado FORA DO HORÁRIO — está EM ANÁLISE. Acompanhe em "Meus Pedidos": só entra na entrega de ${fmtDiaEntrega(pedido.foraDoHorario.entregaPedida)} se a franqueadora liberar.`
+            : `✅ Pedido ${numeroPedido} enviado! Prazo: até 48h.`);
+    if (!editando && pedido.foraDoHorario) msgEl.style.color = '#E65100';
 
     // Não gravamos um registro extra em log: aqui (dataEnvio/dataUltimoAjuste,
     // já salvos no próprio pedido acima) é a única fonte, e a aba Log lê
@@ -8418,6 +8462,31 @@ function renderConsolidado(pedidos) {
   document.getElementById('adminConsolidado').innerHTML = html;
 }
 
+// Franqueadora decide o pedido feito fora do horário. Grava SÓ o campo
+// foraDoHorario, numa transação sobre o doc do pedido (não reescreve itens).
+async function decidirForaHorario(idx, aceitar) {
+  const p = _pedidosCache[idx];
+  if (!p) return;
+  const key = p._storageKey || p._key;
+  const dia = fmtDiaEntrega(p.foraDoHorario.entregaPedida);
+  if (!confirm(aceitar
+    ? `Aceitar o pedido ${p.numeroPedido || ''} da ${p.unidade} para a entrega de ${dia}?`
+    : `Não aceitar para ${dia}? O pedido continua valendo e segue na PRÓXIMA entrega da ${p.unidade}.`)) return;
+  try {
+    const ref = _col.doc(toDocId(key));
+    await _db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) throw new Error('Pedido não encontrado.');
+      const atual = parseValue(snap.data().value);
+      if (!atual.foraDoHorario) throw new Error('Pedido sem marcação de fora do horário.');
+      atual.foraDoHorario = { ...atual.foraDoHorario, status: aceitar ? 'aceito' : 'recusado', decididoEm: new Date().toISOString(), por: _funcaoAdmin || 'admin' };
+      tx.update(ref, { value: JSON.stringify(atual), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
+    try { await registrarLog('Pedido', `${aceitar ? '✅ Aceito' : '📅 Não aceito'} pedido fora do horário ${p.numeroPedido || ''} (${p.unidade}) para ${dia}`, 'Franqueadora', p.unidade); } catch(e) {}
+    await loadAdminData(true);
+  } catch(e) { alert('Erro ao gravar a decisão: ' + e.message); }
+}
+
 function renderPorUnidade(pedidos) {
   const wrap = document.getElementById('adminPorUnidade');
   if (pedidos.length === 0) {
@@ -8432,7 +8501,9 @@ function renderPorUnidade(pedidos) {
   // ordem alfabética por unidade — assim um pedido novo de hoje não fica "escondido"
   // ao lado de um pedido já despachado da mesma loja em outro dia.
   const pendentes = pedidos.filter(p => !p.despachado)
-    .sort((a,b) => (b.urgencia?1:0)-(a.urgencia?1:0) || new Date(b.dataEnvio) - new Date(a.dataEnvio));
+    .sort((a,b) => (b.urgencia?1:0)-(a.urgencia?1:0)
+      || ((b.foraDoHorario && b.foraDoHorario.status === 'analise')?1:0) - ((a.foraDoHorario && a.foraDoHorario.status === 'analise')?1:0)
+      || new Date(b.dataEnvio) - new Date(a.dataEnvio));
   const despachados = pedidos.filter(p => p.despachado)
     .sort((a,b) => new Date(b.dataEnvio) - new Date(a.dataEnvio));
 
@@ -8454,6 +8525,7 @@ function renderPorUnidade(pedidos) {
           ${p.urgencia ? '<span class="badge badge-red" style="margin-left:6px">🚨 URGÊNCIA</span>' : ''}
           ${p.despachado ? '<span class="badge" style="margin-left:6px;background:#eee;color:#888">✅ Despachado</span>' : ''}
           ${htmlSeloRecebimento(recebimentoDoPedido(p._storageKey))}
+          ${p.despachado ? '' : htmlSeloForaHorario(p)}
           ${(p.itensAvulsos && p.itensAvulsos.length) ? `<span class="badge" style="margin-left:6px;background:#E3F2FD;color:#1565C0">📦 ${p.itensAvulsos.length} sem preço</span>` : ''}
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -8463,6 +8535,12 @@ function renderPorUnidade(pedidos) {
           <button class="btn btn-secondary btn-xs" style="background:#FFEBEE;color:#C62828" onclick="excluirPedidoIdx(${idx})">🗑️ Excluir</button>
         </div>
       </div>
+      ${(!p.despachado && p.foraDoHorario && p.foraDoHorario.status === 'analise') ? `<div style="margin-top:8px;padding:10px 12px;background:#FFF3E0;border-left:4px solid #E65100;border-radius:6px;font-size:13px">
+        <strong style="color:#E65100">⏳ Pedido feito FORA DO HORÁRIO</strong> (${new Date(p.dataEnvio).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}; limite era 18h). A loja queria para <strong>${escHtml(fmtDiaEntrega(p.foraDoHorario.entregaPedida))}</strong>.
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn btn-xs" style="background:#2E7D32;color:#fff" onclick="decidirForaHorario(${idx}, true)">✅ Aceitar para ${escHtml(fmtDiaEntrega(p.foraDoHorario.entregaPedida))}</button>
+          <button class="btn btn-secondary btn-xs" onclick="decidirForaHorario(${idx}, false)">📅 Não aceitar — vai na próxima entrega</button>
+        </div></div>` : ''}
       <table style="margin-top:8px"><tbody>`;
     Object.values(p.itens).forEach(it => {
       html += `<tr><td>${it.nome}</td><td style="text-align:right">${fmtQtdItem(it)}</td><td style="text-align:right">R$ ${(it.total||0).toFixed(2).replace('.',',')}</td></tr>`;
