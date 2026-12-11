@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.11-1";
+const APP_VERSION = "2026.12.11-2";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -2173,9 +2173,9 @@ const SUPERV_MAPA = {
   'BOA VIAGEM': 'boaviagem', 'BV 2': 'bv2', 'C. GRANDE': 'campinagrande', 'CARUARU': 'caruaru',
   'C. DOURADA': 'costadourada', 'D. LINDÚ': 'donalindu', 'FPS': 'fps', 'GRAÇAS II': 'gracas',
   'JAQUEIRA': 'parquejaqueira', 'PAULISTA': 'paulista', 'PIEDADE': 'piedade', 'PORTO': 'portodegalinhas',
-  'SETÚBAL': 'setubal'
+  'SETÚBAL': 'setubal', 'TACARUNA': 'tacaruna', 'CARUARU 2': 'caruaru2'
 };
-const SUPERV_GRUPOS = [
+const SUPERV_GRUPOS_V2 = [
   ['operacao', 'Operação e Atendimento'], ['limpeza', 'Limpeza e Padronização Visual'], ['estoque', 'Estoque e CMV'],
   ['financeiro', 'Financeiro e Controle'], ['produto', 'Produto e Qualidade'], ['marca', 'Marca e Cultura']
 ];
@@ -2217,10 +2217,11 @@ async function supervRest(caminho) {
 //  • pergunta crítica "não conforme" limita a nota a 70%.
 // Só contam as perguntas do formulário atual — visitas antigas importadas
 // são recalculadas da mesma forma, para o ranking ser justo.
-function notaSupervisao(respostas) {
+function notaSupervisao(respostas, versao) {
+  const def = supervDef(versao == null ? SUPERV_FORM_VERSAO : versao);
   const porGrupo = {};
   let critico = false;
-  SUPERV_FORM.forEach(q => {
+  def.form.forEach(q => {
     const v = (respostas || {})[q.id];
     if (v === 'na' || v === undefined || v === null || v === '') return;
     porGrupo[q.g] = porGrupo[q.g] || { soma: 0, qtd: 0 };
@@ -2231,7 +2232,7 @@ function notaSupervisao(respostas) {
   let somaPeso = 0, somaNota = 0;
   Object.entries(porGrupo).forEach(([g, x]) => {
     grupos[g] = x.qtd ? x.soma / (x.qtd * 2) * 100 : null;
-    if (grupos[g] != null) { somaPeso += SUPERV_PESOS[g] || 0; somaNota += grupos[g] * (SUPERV_PESOS[g] || 0); }
+    if (grupos[g] != null) { somaPeso += def.pesos[g] || 0; somaNota += grupos[g] * (def.pesos[g] || 0); }
   });
   let geral = somaPeso ? somaNota / somaPeso : null;
   if (geral != null && critico) geral = Math.min(geral, SUPERV_TETO_CRITICO);
@@ -2256,7 +2257,7 @@ function classificaSupervisao(pct) {
 //   acaise_supervisoes     → uma visita por documento (respostas, nota, ...)
 //   acaise_superv_tarefas  → o que a loja precisa corrigir (pendente/feita)
 // As fotos de itens não conformes vão para acaise_fotos (mesma do módulo Notas).
-const SUPERV_FORM = [
+const SUPERV_FORM_V2 = [
   { id: 'operacao__0', g: 'operacao', t: 'Horário de funcionamento correto na fachada, no iFood e no 99Food, e loja aberta no horário da visita' },
   { id: 'operacao__1', g: 'operacao', t: 'Todos os funcionários uniformizados corretamente' },
   { id: 'operacao__2', g: 'operacao', t: 'Equipe com postura adequada (aparência, higiene pessoal)' },
@@ -2310,7 +2311,77 @@ const SUPERV_FORM = [
   { id: 'marca__3', g: 'marca', t: 'Nenhuma publicação não autorizada nas redes sociais da unidade' },
   { id: 'marca__4', g: 'marca', t: 'Programa de fidelidade (se ativo) sendo comunicado aos clientes' },
 ];
-const SUPERV_PESOS = { operacao: 20, limpeza: 20, estoque: 10, financeiro: 10, produto: 25, marca: 15 };
+const SUPERV_PESOS_V2 = { operacao: 20, limpeza: 20, estoque: 10, financeiro: 10, produto: 25, marca: 15 };
+// ── Formulário v3 (11/12/2026): checklist prático pedido pelo Borja ──────────
+// Substitui as 52 perguntas (v2, que continuam valendo para o HISTÓRICO: cada
+// visita guarda formVersao e é lida com o formulário da sua versão).
+// Tipos: normal (Conforme/Parcial/Não conforme/Não deu), 'marca' (Aprovada /
+// Qualidade duvidosa = advertência). `campo` = anotação sempre visível (ex.:
+// temperatura, marca, horário); `campoObrig` torna a anotação obrigatória;
+// `ph` = exemplo do "o que corrigir" quando não conforme.
+const SUPERV_GRUPOS = [
+  ['estrutura', 'Estrutura e Comunicação Visual'], ['equipamentos', 'Equipamentos'], ['produto', 'Produto e Estoque'],
+  ['atendimento', 'Atendimento e Plataformas'], ['padrao', 'Equipe e Embalagens']
+];
+const SUPERV_PESOS = { produto: 30, atendimento: 20, equipamentos: 20, estrutura: 15, padrao: 15 };
+const SUPERV_FORM_VERSAO = 3;
+const SUPERV_FORM = [
+  { id: 'v3_estr_fachada', g: 'estrutura', t: 'Fachada limpa, conservada e com letreiro funcionando' },
+  { id: 'v3_estr_comvisual', g: 'estrutura', t: 'Comunicação visual correta (adesivos, banners, cardápio de parede, preços)' },
+  { id: 'v3_estr_personaliz', g: 'estrutura', t: 'Nenhuma personalização ou material não autorizado pela franqueadora', critico: true },
+  { id: 'v3_estr_moveis', g: 'estrutura', t: 'Móveis preservados (balcão, mesas, cadeiras, prateleiras)', ph: 'Ex.: cadeira quebrada, balcão descascado' },
+  { id: 'v3_estr_leds', g: 'estrutura', t: 'LEDs funcionando', ph: 'Ex.: LED do letreiro apagado' },
+  { id: 'v3_estr_luzes', g: 'estrutura', t: 'Luzes funcionando', ph: 'Ex.: 2 lâmpadas queimadas no salão' },
+  { id: 'v3_estr_limpeza', g: 'estrutura', t: 'Loja limpa (salão, balcão, piso, vidros, banheiro)' },
+  { id: 'v3_equip_freezer', g: 'equipamentos', t: 'Freezers funcionando e na temperatura correta', critico: true, campo: 'Temperatura de cada freezer (ex.: F1 -18°C, F2 -20°C)', campoObrig: true },
+  { id: 'v3_equip_limpeza', g: 'equipamentos', t: 'Equipamentos limpos (liquidificadores, freezers, máquinas, piteira)' },
+  { id: 'v3_equip_quebrado', g: 'equipamentos', t: 'Nenhum equipamento quebrado ou danificado', ph: 'Qual equipamento e o problema' },
+  { id: 'v3_prod_qualidade', g: 'produto', t: 'Qualidade dos insumos (frutas, toppings, proteínas frescos e bem armazenados)' },
+  { id: 'v3_prod_estoque', g: 'produto', t: 'Estoque de todo o cardápio (nada em falta)', ph: 'O que está faltando' },
+  { id: 'v3_prod_validade', g: 'produto', t: 'Nenhum produto vencido ou sem identificação', critico: true },
+  { id: 'v3_prod_leitepo', g: 'produto', t: 'Leite em pó', tipo: 'marca', campo: 'Marca do leite em pó', campoObrig: true },
+  { id: 'v3_prod_condensado', g: 'produto', t: 'Leite condensado', tipo: 'marca', campo: 'Marca do leite condensado', campoObrig: true },
+  { id: 'v3_prod_whey', g: 'produto', t: 'Whey', tipo: 'marca', campo: 'Marca do whey', campoObrig: true },
+  { id: 'v3_prod_compraFora', g: 'produto', t: 'Nada comprado fora da franqueadora sem autorização', critico: true, ph: 'O que foi comprado fora e onde' },
+  { id: 'v3_prod_pedidoTeste', g: 'produto', t: 'Pedido teste dentro do padrão (sabor, textura, porção e montagem)' },
+  { id: 'v3_atend_celular', g: 'atendimento', t: 'Celular da loja funcionando' },
+  { id: 'v3_atend_whats', g: 'atendimento', t: 'WhatsApp da loja sendo respondido' },
+  { id: 'v3_atend_pausados', g: 'atendimento', t: 'Nada pausado no iFood e no 99', ph: 'Quais itens estão pausados e em qual plataforma' },
+  { id: 'v3_atend_horario', g: 'atendimento', t: 'Horário de funcionamento cumprido (loja aberta no horário e igual nas plataformas)', campo: 'Horário praticado hoje (ex.: 10h às 22h)' },
+  { id: 'v3_pad_fardamento', g: 'padrao', t: 'Equipe com fardamento completo', ph: 'Quem e o que faltou' },
+  { id: 'v3_pad_embalagens', g: 'padrao', t: 'Embalagens personalizadas da marca em uso', ph: 'Qual embalagem fora do padrão' },
+];
+const SUPERV_RESP_MARCA = [[2, '✅ Marca aprovada', 'ok'], [0, '⚠️ Qualidade duvidosa (advertência)', 'nao'], ['na', 'Não tem / não deu para ver', 'na']];
+// Formulário de cada visita pela versão (1 e 2 = perguntas antigas).
+function supervDef(versao) {
+  return (versao == null || Number(versao) >= 3)
+    ? { form: SUPERV_FORM, grupos: SUPERV_GRUPOS, pesos: SUPERV_PESOS }
+    : { form: SUPERV_FORM_V2, grupos: SUPERV_GRUPOS_V2, pesos: SUPERV_PESOS_V2 };
+}
+function supervTodasPerguntas() { return SUPERV_FORM.concat(SUPERV_FORM_V2); }
+
+// ── Faturamento do mês (lançado à mão pela franqueadora) ───────────────────
+// Doc 'faturamentoLojas' na coleção acaise: { "2026-12": { "BOA VIAGEM": 85000, ... } }.
+// Ranking = 60% supervisão + 40% faturamento (faturamento da loja ÷ maior
+// faturamento do mês × 100), no mês mais recente que tiver valores.
+const SUPERV_PESO_SUPERV = 0.6, SUPERV_PESO_FAT = 0.4;
+async function supervLerFaturamento() {
+  try {
+    const d = await _col.doc(toDocId('faturamentoLojas')).get();
+    _superv.faturamento = d.exists ? (parseValue(d.data().value) || {}) : {};
+  } catch(e) { _superv.faturamento = _superv.faturamento || {}; }
+  return _superv.faturamento;
+}
+function supervMesRef(fat) {
+  const meses = Object.keys(fat || {}).filter(m => Object.values(fat[m] || {}).some(v => Number(v) > 0)).sort();
+  return meses.length ? meses[meses.length - 1] : null;
+}
+function supervMesNome(m) {
+  if (!m) return '';
+  const [a, mm] = m.split('-').map(Number);
+  return new Date(a, mm - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+}
+
 const SUPERV_TETO_CRITICO = 70;
 const SUPERV_VALIDADE_DIAS = 60;
 const SUPERV_RESP = [[2, '✅ Conforme', 'ok'], [1, '⚠️ Parcial', 'parcial'], [0, '❌ Não conforme', 'nao'], ['na', 'Não deu para avaliar', 'na']];
@@ -2336,21 +2407,6 @@ function supervUnidadesAtivas() {
   return Object.keys(SUPERV_MAPA).filter(u => !UNIDADES_INATIVAS.includes(u));
 }
 
-// Ranking: nota da última visita de cada unidade ativa (empates dividem a posição).
-function supervRanking(visitas) {
-  const ultima = {};
-  (visitas || []).forEach(v => { ultima[v.unidade] = v; });
-  const out = {};
-  supervUnidadesAtivas().forEach(u => {
-    const v = ultima[u];
-    if (!v) return;
-    out[u] = { visita: v, nota: notaSupervisao(v.respostas) };
-  });
-  const notas = Object.values(out).map(x => x.nota.geral).filter(n => n != null);
-  Object.values(out).forEach(x => { x.posicao = x.nota.geral == null ? null : notas.filter(n => n > x.nota.geral + 1e-9).length + 1; });
-  return out;
-}
-
 function supervDiasDesde(iso) {
   if (!iso) return null;
   const [a, m, d] = String(iso).slice(0, 10).split('-').map(Number);
@@ -2371,40 +2427,141 @@ async function iniciarSupervisoes(forcar) {
   else renderSupervLista();
 }
 
+// Ranking: última visita de cada unidade ativa (nota pelo formulário da versão
+// da visita) combinada com o faturamento do mês: 60% supervisão + 40%
+// faturamento. Sem faturamento lançado, vale só a supervisão. Empates dividem a posição.
+function supervRanking(visitas, fat) {
+  const ultima = {};
+  (visitas || []).forEach(v => { ultima[v.unidade] = v; });
+  const mes = supervMesRef(fat);
+  const valores = mes ? fat[mes] : {};
+  const maior = Math.max(0, ...Object.values(valores || {}).map(Number).filter(n => n > 0));
+  const out = {};
+  supervUnidadesAtivas().forEach(u => {
+    const v = ultima[u];
+    const fatValor = Number((valores || {})[u]) || 0;
+    if (!v && !fatValor) return;
+    const nota = v ? notaSupervisao(v.respostas, v.formVersao) : { geral: null, grupos: {}, critico: false };
+    const fatNota = maior > 0 && fatValor > 0 ? fatValor / maior * 100 : null;
+    let combinado = null;
+    if (nota.geral != null && fatNota != null) combinado = nota.geral * SUPERV_PESO_SUPERV + fatNota * SUPERV_PESO_FAT;
+    else if (nota.geral != null) combinado = nota.geral;
+    out[u] = { visita: v || null, nota, fatValor, fatNota, combinado, mes };
+  });
+  const notas = Object.values(out).map(x => x.combinado).filter(n => n != null);
+  Object.values(out).forEach(x => { x.posicao = x.combinado == null ? null : notas.filter(n => n > x.combinado + 1e-9).length + 1; });
+  return out;
+}
+
+// Status do cartão: 🔴 pendências críticas (item crítico ou nota < 70) •
+// ⚠️ atenção (nota < 85, supervisão vencida ou pendências abertas) • ✅ normal.
+function supervStatus(info, pend, dias) {
+  if (!info || !info.visita) return ['Sem supervisão', '#888', '#F1F1F1', '⚪'];
+  const n = info.combinado;
+  if (info.nota.critico || (n != null && n < 70)) return ['Pendências críticas', '#C62828', '#FFEBEE', '🔴'];
+  if ((n != null && n < 85) || (dias != null && dias > SUPERV_VALIDADE_DIAS) || pend > 0) return ['Atenção', '#E65100', '#FFF3E0', '⚠️'];
+  return ['Operação normal', '#2E7D32', '#E8F5E9', '✅'];
+}
+
 async function renderSupervLista() {
   _superv.tela = 'lista';
   const alvo = document.getElementById('supervPainel');
-  const rk = supervRanking(_superv.visitas);
+  const fat = await supervLerFaturamento();
+  const rk = supervRanking(_superv.visitas, fat);
+  const mes = supervMesRef(fat);
   let importado = true;
   try { const r = await safeGet('supervisaoImportada', true); importado = !!(r && r.value); } catch(e) { importado = false; }
-  const linhas = supervUnidadesAtivas().map(u => {
+  const cards = supervUnidadesAtivas().map(u => {
     const info = rk[u];
     const pend = _superv.tarefas.filter(t => t.unidade === u && t.status !== 'feita').length;
-    const dias = info ? supervDiasDesde(info.visita.data) : null;
+    const dias = info && info.visita ? supervDiasDesde(info.visita.data) : null;
     return { u, info, pend, dias };
   }).sort((a, b) => (a.info?.posicao ?? 999) - (b.info?.posicao ?? 999) || a.u.localeCompare(b.u));
+  const cardHtml = c => {
+    const [st, cor, fundo, ic] = supervStatus(c.info, c.pend, c.dias);
+    const n = c.info ? c.info.combinado : null;
+    const venc = c.dias != null && c.dias > SUPERV_VALIDADE_DIAS;
+    return `<div onclick="abrirSupervUnidade('${escHtml(c.u)}')" style="cursor:pointer;background:#fff;border:1px solid #E6E0EE;${st === 'Pendências críticas' ? 'border:2px solid #C62828;' : ''}border-radius:14px;padding:14px 16px;position:relative;box-shadow:0 2px 6px rgba(0,0,0,.05)">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start">
+        <div style="font-size:38px;line-height:1">🏪</div>
+        <div style="display:flex;align-items:center;gap:6px">
+          ${c.info?.posicao ? `<span style="font-weight:800;color:#5B2D8E;font-size:15px">${c.info.posicao}º</span>` : ''}
+          <span style="font-size:22px">${ic}</span>
+        </div>
+      </div>
+      <div style="font-weight:800;font-size:17px;margin-top:8px;color:${st === 'Pendências críticas' ? '#C62828' : '#222'}">${escHtml(c.u)}</div>
+      <div style="font-size:13px;color:${cor};font-weight:600">● ${st}</div>
+      <div style="font-size:26px;font-weight:800;margin-top:6px">${n == null ? '—' : Math.round(n) + '%'}</div>
+      <div style="height:8px;background:#EEE;border-radius:5px;overflow:hidden"><div style="height:100%;width:${n == null ? 0 : Math.max(2, Math.min(100, n))}%;background:${cor}"></div></div>
+      <div class="small" style="margin-top:8px;line-height:1.6">
+        🔍 Supervisão: <strong>${c.info?.nota.geral == null ? '—' : Math.round(c.info.nota.geral) + '%'}</strong>${c.info?.visita ? ` • ${supervDataBR(c.info.visita.data)}` : ''}${venc ? ' <span style="color:#E65100;font-weight:700">(vencida)</span>' : ''}<br>
+        💰 Faturamento: <strong>${c.info?.fatValor ? fmtBRL(c.info.fatValor) : '—'}</strong><br>
+        🛠️ Pendências: <strong style="color:${c.pend ? '#E65100' : '#2E7D32'}">${c.pend}</strong>
+      </div>
+      ${c.info?.nota.critico ? `<div style="margin-top:8px;background:#FFEBEE;color:#C62828;border-radius:6px;padding:4px 8px;font-size:12px;font-weight:700">⚠️ Item crítico na última visita</div>` : ''}
+    </div>`;
+  };
+  const cont = { normal: 0, atencao: 0, critico: 0 };
+  cards.forEach(c => { const s = supervStatus(c.info, c.pend, c.dias)[0]; if (s === 'Operação normal') cont.normal++; else if (s === 'Atenção') cont.atencao++; else if (s === 'Pendências críticas') cont.critico++; });
   alvo.innerHTML = `
+    <div style="text-align:center;margin:4px 0 14px">
+      <div style="font-size:26px;font-weight:800;color:#2B2B48;font-style:italic">Você sabe qual unidade está derrubando hoje?</div>
+      <div class="small" style="margin-top:4px">Status, execução e pendências de todas as lojas em uma única tela • ranking = ${SUPERV_PESO_SUPERV * 100}% supervisão + ${SUPERV_PESO_FAT * 100}% faturamento${mes ? ` (${supervMesNome(mes)})` : ' (faturamento ainda não lançado)'}</div>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px;font-size:13px">
+        <span class="nota-status" style="background:#E8F5E9;color:#2E7D32">✅ ${cont.normal} normal</span>
+        <span class="nota-status" style="background:#FFF3E0;color:#E65100">⚠️ ${cont.atencao} atenção</span>
+        <span class="nota-status" style="background:#FFEBEE;color:#C62828">🔴 ${cont.critico} crítica</span>
+      </div>
+    </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
       <button class="btn" onclick="novaSupervisao()">➕ Nova supervisão</button>
+      <button class="btn btn-secondary" onclick="supervAbrirFaturamento()">💰 Lançar faturamento do mês</button>
       <button class="btn btn-secondary" onclick="iniciarSupervisoes(true)">🔄 Atualizar</button>
       ${!importado && _funcaoAdmin === 'socio' ? `<button class="btn btn-secondary" onclick="importarSupervisoesAntigas()">📥 Trazer o histórico da página antiga</button>` : ''}
     </div>
-    <p class="small" style="margin:0 0 10px">Ranking pela nota da última supervisão de cada unidade. A nota vale por ${SUPERV_VALIDADE_DIAS} dias; depois disso a unidade aparece como <strong>vencida</strong> e precisa de nova visita.</p>
-    <div style="overflow-x:auto"><table style="width:100%;font-size:14px">
-      <thead><tr><th>#</th><th>Unidade</th><th style="text-align:right">Nota</th><th>Última visita</th><th>Pendências</th><th></th></tr></thead>
-      <tbody>${linhas.map(l => {
-        const n = l.info?.nota.geral;
-        const venc = l.dias != null && l.dias > SUPERV_VALIDADE_DIAS;
-        return `<tr>
-          <td style="font-weight:700">${l.info?.posicao ? l.info.posicao + 'º' : '—'}</td>
-          <td><strong>${escHtml(l.u)}</strong>${l.info?.nota.critico ? ' <span class="nota-status" style="background:#FFEBEE;color:#C62828">item crítico</span>' : ''}</td>
-          <td style="text-align:right;font-weight:700;color:${supervCorNota(n)}">${n == null ? '—' : Math.round(n) + '%'}</td>
-          <td>${l.info ? supervDataBR(l.info.visita.data) + ` <span class="small">(${l.dias} d)</span>` : '<span class="small">sem visita</span>'}
-            ${venc ? ' <span class="nota-status" style="background:#FFF3E0;color:#E65100">vencida</span>' : ''}</td>
-          <td>${l.pend ? `<span class="nota-status" style="background:#FFF8E1;color:#F57F17">${l.pend}</span>` : '<span class="small">0</span>'}</td>
-          <td><button class="btn btn-secondary btn-xs" onclick="abrirSupervUnidade('${escHtml(l.u)}')">Ver</button></td>
-        </tr>`; }).join('')}</tbody>
-    </table></div>`;
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px">${cards.map(cardHtml).join('')}</div>
+    <p class="small" style="margin-top:12px">✅ Operação normal: nota ≥ 85%, sem pendências e supervisão em dia • ⚠️ Atenção: nota abaixo de 85%, pendência aberta ou supervisão com mais de ${SUPERV_VALIDADE_DIAS} dias • 🔴 Pendências críticas: item crítico na última visita ou nota abaixo de 70%. Clique na loja para ver pendências e visitas.</p>
+    <div id="supervFatBox"></div>`;
+}
+
+// Lançar o faturamento do mês de cada loja (grava SÓ o mês editado, numa transação).
+function supervAbrirFaturamento(mes) {
+  const fat = _superv.faturamento || {};
+  const hoje = new Date();
+  const anterior = new Date(hoje.getFullYear(), hoje.getMonth() - 1, 1);
+  mes = mes || `${anterior.getFullYear()}-${String(anterior.getMonth() + 1).padStart(2, '0')}`;
+  const valores = fat[mes] || {};
+  const box = document.getElementById('supervFatBox');
+  box.innerHTML = `<div class="card" style="margin-top:14px;border-left:4px solid #5B2D8E">
+    <h3 style="margin:0 0 8px;font-size:15px">💰 Faturamento do mês</h3>
+    <div class="field" style="max-width:220px"><label>Mês</label><input type="month" id="svFatMes" value="${mes}" onchange="supervAbrirFaturamento(this.value)"></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">
+      ${supervUnidadesAtivas().map(u => `<label style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;border-bottom:1px solid #f0f0f0;padding:4px 0">
+        <span>${escHtml(u)}</span><input type="number" min="0" step="0.01" data-fat="${escHtml(u)}" value="${valores[u] != null ? valores[u] : ''}" placeholder="R$" style="width:120px;text-align:right"></label>`).join('')}
+    </div>
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn" onclick="supervSalvarFaturamento()">💾 Salvar faturamento</button>
+    <button class="btn btn-secondary" onclick="document.getElementById('supervFatBox').innerHTML=''">Fechar</button></div>
+    <div id="svFatMsg" class="small" style="margin-top:6px"></div></div>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function supervSalvarFaturamento() {
+  const mes = document.getElementById('svFatMes').value;
+  const msg = document.getElementById('svFatMsg');
+  if (!/[0-9]{4}-[0-9]{2}/.test(mes)) { msg.textContent = 'Escolha o mês.'; return; }
+  const valores = {};
+  document.querySelectorAll('#supervFatBox input[data-fat]').forEach(el => { const v = parseFloat(el.value); if (v > 0) valores[el.dataset.fat] = +v.toFixed(2); });
+  msg.style.color = '#555'; msg.textContent = 'Salvando...';
+  try {
+    const ref = _col.doc(toDocId('faturamentoLojas'));
+    await _db.runTransaction(async tx => {
+      const s = await tx.get(ref);
+      const atual = s.exists ? (parseValue(s.data().value) || {}) : {};
+      atual[mes] = valores;
+      tx.set(ref, { value: JSON.stringify(atual), originalKey: 'faturamentoLojas', updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
+    try { registrarLog('supervisao', `💰 Faturamento de ${supervMesNome(mes)} lançado (${Object.keys(valores).length} lojas)`, currentUser); } catch(e) {}
+    await renderSupervLista();
+  } catch(e) { msg.style.color = '#C62828'; msg.textContent = 'Não foi possível salvar: ' + e.message; }
 }
 
 function abrirSupervUnidade(u) { _superv.unidade = u; renderSupervUnidade(u); }
@@ -2433,13 +2590,14 @@ function renderSupervUnidade(u) {
     </div>
     <div class="card">
       <h3 style="margin:0 0 8px;font-size:15px">📋 Histórico de visitas</h3>
-      ${visitas.length ? visitas.map(v => { const n = notaSupervisao(v.respostas); return `<details style="border-bottom:1px solid #f0f0f0;padding:6px 0">
+      ${visitas.length ? visitas.map(v => { const n = notaSupervisao(v.respostas, v.formVersao); const dv = supervDef(v.formVersao); return `<details style="border-bottom:1px solid #f0f0f0;padding:6px 0">
           <summary style="cursor:pointer"><strong>${supervDataBR(v.data)}</strong> — <span style="color:${supervCorNota(n.geral)};font-weight:700">${n.geral == null ? '—' : Math.round(n.geral) + '%'}</span>
             <span class="small">${v.supervisor ? 'por ' + escHtml(v.supervisor) : ''}${v.origem === 'importado' ? ' • página antiga' : ''}${n.critico ? ' • item crítico' : ''}</span></summary>
           <div style="padding:6px 0 6px 12px;font-size:13px">
             <button class="btn btn-secondary btn-xs" style="margin-bottom:6px" onclick="baixarPdfSuperv('${escHtml(v.id)}')">📄 Baixar PDF</button>
-            ${SUPERV_GRUPOS.map(([g, nome]) => `<div>${nome}: <strong>${n.grupos[g] == null ? '—' : Math.round(n.grupos[g]) + '%'}</strong></div>`).join('')}
-            ${SUPERV_FORM.filter(q => Number((v.respostas || {})[q.id]) === 0 && (v.respostas || {})[q.id] !== 'na' && (v.respostas || {})[q.id] !== undefined).length ? `<div style="margin-top:6px"><strong>Não conformes:</strong><ul style="margin:4px 0;padding-left:18px">${SUPERV_FORM.filter(q => (v.respostas || {})[q.id] === 0).map(q => `<li>${escHtml(q.t)}${q.critico ? ' <strong style="color:#C62828">(crítico)</strong>' : ''}</li>`).join('')}</ul></div>` : ''}
+            ${dv.grupos.map(([g, nome]) => `<div>${nome}: <strong>${n.grupos[g] == null ? '—' : Math.round(n.grupos[g]) + '%'}</strong></div>`).join('')}
+            ${dv.form.filter(q => Number((v.respostas || {})[q.id]) === 0 && (v.respostas || {})[q.id] !== 'na' && (v.respostas || {})[q.id] !== undefined).length ? `<div style="margin-top:6px"><strong>Não conformes:</strong><ul style="margin:4px 0;padding-left:18px">${dv.form.filter(q => (v.respostas || {})[q.id] === 0).map(q => `<li>${escHtml(q.t)}${q.critico ? ' <strong style="color:#C62828">(crítico)</strong>' : ''}</li>`).join('')}</ul></div>` : ''}
+            ${dv.form.filter(q => (v.detalhes || {})[q.id] && v.detalhes[q.id].campo).length ? `<div style="margin-top:6px"><strong>Anotações:</strong> ${dv.form.filter(q => (v.detalhes || {})[q.id] && v.detalhes[q.id].campo).map(q => `${escHtml(q.tipo === 'marca' ? 'Marca ' + q.t : q.t.split(' (')[0])}: <em>${escHtml(v.detalhes[q.id].campo)}</em>`).join(' • ')}</div>` : ''}
             ${v.observacao ? `<div style="margin-top:6px">💬 ${escHtml(v.observacao)}</div>` : ''}
           </div></details>`; }).join('')
         : '<p class="small" style="margin:0">Nenhuma visita registrada.</p>'}
@@ -2452,9 +2610,10 @@ function renderSupervUnidade(u) {
 function baixarPdfSuperv(visitaId) {
   const v = _superv.visitas.find(x => x.id === visitaId);
   if (!v) return;
-  const n = notaSupervisao(v.respostas);
+  const n = notaSupervisao(v.respostas, v.formVersao);
+  const dv = supervDef(v.formVersao);
   const rot = { 2: ['Conforme', '#2E7D32'], 1: ['Parcial', '#E65100'], 0: ['Não conforme', '#C62828'], na: ['Não avaliado', '#888'] };
-  const resp = q => { const x = (v.respostas || {})[q.id]; return x === undefined ? ['—', '#888'] : rot[x] || ['—', '#888']; };
+  const resp = q => { const x = (v.respostas || {})[q.id]; if (q.tipo === 'marca' && x === 2) return ['Marca aprovada', '#2E7D32']; if (q.tipo === 'marca' && x === 0) return ['Qualidade duvidosa', '#C62828']; return x === undefined ? ['—', '#888'] : rot[x] || ['—', '#888']; };
   const antigo = document.getElementById('supervPrintOverlay'); if (antigo) antigo.remove();
   const ov = document.createElement('div');
   ov.id = 'supervPrintOverlay';
@@ -2473,12 +2632,12 @@ function baixarPdfSuperv(visitaId) {
     </div>
     ${n.critico ? `<div style="margin-top:10px;padding:8px 10px;background:#FFEBEE;color:#B71C1C;border-radius:6px;font-size:13px"><strong>Item crítico não conforme:</strong> a nota desta visita fica limitada a ${SUPERV_TETO_CRITICO}%.</div>` : ''}
     <table style="width:100%;margin-top:12px;font-size:13px;border-collapse:collapse">
-      ${SUPERV_GRUPOS.map(([g, nome]) => `<tr><td style="padding:4px 0">${nome} <span style="color:#888">(peso ${SUPERV_PESOS[g]}%)</span></td><td style="text-align:right;font-weight:700;color:${supervCorNota(n.grupos[g])}">${n.grupos[g] == null ? '—' : Math.round(n.grupos[g]) + '%'}</td></tr>`).join('')}
+      ${dv.grupos.map(([g, nome]) => `<tr><td style="padding:4px 0">${nome} <span style="color:#888">(peso ${dv.pesos[g]}%)</span></td><td style="text-align:right;font-weight:700;color:${supervCorNota(n.grupos[g])}">${n.grupos[g] == null ? '—' : Math.round(n.grupos[g]) + '%'}</td></tr>`).join('')}
     </table>
-    ${SUPERV_GRUPOS.map(([g, nome]) => `<h3 style="font-size:14px;color:#5B2D8E;margin:18px 0 6px;border-bottom:1px solid #E0D7EE;padding-bottom:4px">${nome}</h3>
-      <table style="width:100%;font-size:12.5px;border-collapse:collapse">${SUPERV_FORM.filter(q => q.g === g).map(q => {
+    ${dv.grupos.map(([g, nome]) => `<h3 style="font-size:14px;color:#5B2D8E;margin:18px 0 6px;border-bottom:1px solid #E0D7EE;padding-bottom:4px">${nome}</h3>
+      <table style="width:100%;font-size:12.5px;border-collapse:collapse">${dv.form.filter(q => q.g === g).map(q => {
         const [r, cor] = resp(q); const det = (v.detalhes || {})[q.id];
-        return `<tr style="border-bottom:1px solid #f2f2f2"><td style="padding:5px 8px 5px 0">${escHtml(q.t)}${q.critico ? ' <strong style="color:#C62828">(crítico)</strong>' : ''}${det && det.texto ? `<div style="color:#C62828;font-size:12px">↳ ${escHtml(det.texto)}</div>` : ''}</td>
+        return `<tr style="border-bottom:1px solid #f2f2f2"><td style="padding:5px 8px 5px 0">${q.tipo === 'marca' ? 'Marca — ' : ''}${escHtml(q.t)}${q.critico ? ' <strong style="color:#C62828">(crítico)</strong>' : ''}${det && det.campo ? `<div style="color:#555;font-size:12px">📝 ${escHtml(det.campo)}</div>` : ''}${det && det.texto ? `<div style="color:#C62828;font-size:12px">↳ ${escHtml(det.texto)}</div>` : ''}</td>
           <td style="padding:5px 0;text-align:right;white-space:nowrap;font-weight:600;color:${cor}">${r}</td></tr>`; }).join('')}</table>`).join('')}
     ${v.observacao ? `<h3 style="font-size:14px;color:#5B2D8E;margin:18px 0 6px">Observação</h3><div style="font-size:13px;white-space:pre-wrap">${escHtml(v.observacao)}</div>` : ''}
     ${v.formVersao === 1 ? '<p style="font-size:11px;color:#888;margin-top:14px">Visita feita no formulário antigo: as perguntas que saíram do formulário atual não aparecem aqui e não entram na nota.</p>' : ''}
@@ -2497,7 +2656,7 @@ function imprimirPdfSuperv() {
 // problema, a pendência guardou o texto da pergunta (que é positivo) — então
 // deixa explícito que aquilo estava FORA do padrão.
 function textoPendenciaSuperv(t) {
-  const q = t.itemId ? SUPERV_FORM.find(x => x.id === t.itemId) : null;
+  const q = t.itemId ? supervTodasPerguntas().find(x => x.id === t.itemId) : null;
   const txt = String(t.texto || '').trim();
   if (q && (!txt || txt === q.t)) return 'Fora do padrão na supervisão: ' + q.t;
   return txt;
@@ -2537,11 +2696,11 @@ function supervSalvarRascunho() { try { localStorage.setItem('acaise_superv_rasc
 function novaSupervisao(unidade) {
   let r = null;
   try { r = JSON.parse(localStorage.getItem('acaise_superv_rascunho') || 'null'); } catch(e) {}
-  if (r && r.respostas && Object.keys(r.respostas).length && !(unidade && r.unidade !== unidade)) {
+  if (r && r.respostas && Object.keys(r.respostas).length && r.formVersao === SUPERV_FORM_VERSAO && !(unidade && r.unidade !== unidade)) {
     _superv.rascunho = r;
   } else {
     let sup = ''; try { sup = localStorage.getItem('acaise_superv_nome') || ''; } catch(e) {}
-    _superv.rascunho = { unidade: unidade || '', data: fechIso(new Date()), supervisor: sup, respostas: {}, detalhes: {}, observacao: '' };
+    _superv.rascunho = { unidade: unidade || '', data: fechIso(new Date()), supervisor: sup, respostas: {}, detalhes: {}, observacao: '', formVersao: SUPERV_FORM_VERSAO };
   }
   _superv.tela = 'form';
   renderSupervForm();
@@ -2591,16 +2750,18 @@ function renderSupervForm() {
 function htmlPerguntaSuperv(q, r) {
   const v = r.respostas[q.id];
   const det = r.detalhes[q.id] || {};
-  const botoes = SUPERV_RESP.map(([val, rot, cls]) => {
+  const botoes = (q.tipo === 'marca' ? SUPERV_RESP_MARCA : SUPERV_RESP).map(([val, rot, cls]) => {
     const ativo = v === val;
     const cores = { ok: ['#E8F5E9', '#2E7D32'], parcial: ['#FFF8E1', '#F57F17'], nao: ['#FFEBEE', '#C62828'], na: ['#ECEFF1', '#546E7A'] }[cls];
     return `<button type="button" class="btn btn-xs" style="${ativo ? `background:${cores[0]};color:${cores[1]};border:2px solid ${cores[1]}` : 'background:#fff;color:#555;border:1px solid #ddd'}" onclick="responderSuperv('${q.id}', ${typeof val === 'number' ? val : "'na'"})">${rot}</button>`;
   }).join('');
   return `<div style="padding:10px 0;border-bottom:1px solid #f0f0f0">
-    <div style="font-size:14px;margin-bottom:6px">${escHtml(q.t)}${q.critico ? ' <span class="nota-status" style="background:#FFEBEE;color:#C62828">crítico</span>' : ''}</div>
+    <div style="font-size:14px;margin-bottom:6px">${q.tipo === 'marca' ? '🏷️ Marca — ' : ''}${escHtml(q.t)}${q.critico ? ' <span class="nota-status" style="background:#FFEBEE;color:#C62828">crítico</span>' : ''}</div>
     <div style="display:flex;gap:6px;flex-wrap:wrap">${botoes}</div>
-    ${v === 0 ? `<div style="margin-top:8px;display:grid;gap:6px">
-      <input type="text" placeholder="Obrigatório: o que a loja precisa corrigir? (ex.: smoothie sem a fruta da ficha técnica)" value="${escHtml(det.texto || '')}" oninput="supervDetalhe('${q.id}', 'texto', this.value)" style="width:100%;box-sizing:border-box">
+    ${q.campo ? `<input type="text" placeholder="${escHtml(q.campo)}${q.campoObrig ? ' (obrigatório)' : ''}" value="${escHtml(det.campo || '')}" oninput="supervDetalhe('${q.id}', 'campo', this.value)" style="width:100%;box-sizing:border-box;margin-top:6px">` : ''}
+    ${v === 0 && q.tipo === 'marca' ? `<div class="small" style="margin-top:6px;color:#C62828">Vira advertência para a loja trocar pela marca aprovada.</div>` : ''}
+    ${v === 0 && q.tipo !== 'marca' ? `<div style="margin-top:8px;display:grid;gap:6px">
+      <input type="text" placeholder="Obrigatório: o que a loja precisa corrigir? ${escHtml(q.ph ? '(' + q.ph + ')' : '(ex.: smoothie sem a fruta da ficha técnica)')}" value="${escHtml(det.texto || '')}" oninput="supervDetalhe('${q.id}', 'texto', this.value)" style="width:100%;box-sizing:border-box">
       <div style="display:flex;gap:8px;align-items:center">
         <input type="file" accept="image/*" capture="environment" id="svFoto_${q.id}" style="display:none" onchange="supervFoto('${q.id}', this)">
         <button type="button" class="btn btn-secondary btn-xs" onclick="document.getElementById('svFoto_${q.id}').click()">📷 ${det.foto ? 'Trocar foto' : 'Foto (opcional)'}</button>
@@ -2651,8 +2812,10 @@ async function salvarSupervisao() {
   // Todo "Não conforme" precisa dizer o que corrigir: é esse texto que o
   // franqueado lê como pendência (o texto da pergunta, escrito no positivo,
   // confundia — ex.: "Smoothies sendo preparados corretamente").
-  const semDetalhe = SUPERV_FORM.filter(q => r.respostas[q.id] === 0 && !String((r.detalhes[q.id] || {}).texto || '').trim());
+  const semDetalhe = SUPERV_FORM.filter(q => r.respostas[q.id] === 0 && q.tipo !== 'marca' && !String((r.detalhes[q.id] || {}).texto || '').trim());
   if (semDetalhe.length) return erro(`Escreva o que a loja precisa corrigir em ${semDetalhe.length} item(ns) "Não conforme": ${semDetalhe.map(q => '"' + q.t + '"').join(', ')}.`);
+  const semCampo = SUPERV_FORM.filter(q => q.campoObrig && r.respostas[q.id] !== undefined && r.respostas[q.id] !== 'na' && !String((r.detalhes[q.id] || {}).campo || '').trim());
+  if (semCampo.length) return erro(`Preencha: ${semCampo.map(q => q.campo).join(', ')}.`);
   const n = notaSupervisao(r.respostas);
   if (!confirm(`Salvar a supervisão de ${r.unidade} com nota ${n.geral == null ? '—' : Math.round(n.geral) + '%'}?`)) return;
   const btn = document.getElementById('svSalvar'); btn.disabled = true;
@@ -2664,22 +2827,24 @@ async function salvarSupervisao() {
     const detalhes = {};
     const tarefas = [];
     for (const q of SUPERV_FORM) {
-      if (r.respostas[q.id] !== 0) continue;
-      const d = r.detalhes[q.id] || {};
+      const d = { ...(r.detalhes[q.id] || {}) };
+      const campo = String(d.campo || '').trim();
+      if (r.respostas[q.id] !== 0) { if (campo && r.respostas[q.id] !== undefined) detalhes[q.id] = { campo }; continue; }
+      if (q.tipo === 'marca') d.texto = `Advertência: ${q.t} de marca de qualidade duvidosa${campo ? ' (' + campo + ')' : ''}. Trocar por marca aprovada pela franqueadora.`;
       let fotoId = null;
       if (d.foto) {
         const fRef = _colFotos.doc();
         await fRef.set({ notaId: ref.id, tipo: 'supervisao', data: d.foto, criadoEm: agora });
         fotoId = fRef.id;
       }
-      detalhes[q.id] = { texto: (d.texto || '').trim(), fotoId };
+      detalhes[q.id] = { texto: (d.texto || '').trim(), fotoId, campo };
       tarefas.push({ unidade: r.unidade, texto: (d.texto || '').trim() || q.t, status: 'pendente', criadoEm: agora, visitaId: ref.id, itemId: q.id, fotoId });
     }
     const batch = _db.batch();
     batch.set(ref, {
       unidade: r.unidade, data: r.data, supervisor: r.supervisor.trim(), respostas: r.respostas, detalhes,
       observacao: (r.observacao || '').trim(), nota: n.geral, grupos: n.grupos, critico: n.critico,
-      formVersao: 2, origem: 'central', criadoEm: agora, criadoPor: _funcaoAdmin === 'socio' ? 'Sócio' : 'Colaborador'
+      formVersao: SUPERV_FORM_VERSAO, origem: 'central', criadoEm: agora, criadoPor: _funcaoAdmin === 'socio' ? 'Sócio' : 'Colaborador'
     });
     tarefas.forEach(t => batch.set(_colSupervTarefas.doc(), t));
     await batch.commit();
@@ -2712,7 +2877,7 @@ async function importarSupervisoesAntigas() {
     const docs = [];
     checks.forEach(c => {
       const u = porSlug[c.unit_slug]; if (!u) return;
-      const n = notaSupervisao(c.items);
+      const n = notaSupervisao(c.items, 1);
       docs.push([_colSuperv.doc('imp-' + c.id), {
         unidade: u, data: String(c.visit_date || c.created_at).slice(0, 10), supervisor: c.supervisor_name || '',
         respostas: c.items || {}, detalhes: {}, observacao: [c.observation, c.missing_products && 'Produtos em falta: ' + c.missing_products, c.negative_reviews && 'Avaliações negativas: ' + c.negative_reviews].filter(Boolean).join(' • '),
@@ -2746,7 +2911,7 @@ async function carregarMinhaAvaliacao() {
   const unidade = currentUser; // a loja que pediu; se trocar no meio, não mostra
   try {
     const { visitas } = await supervCarregar(true); // sempre os dados mais recentes
-    const rk = supervRanking(visitas);
+    const rk = supervRanking(visitas, await supervLerFaturamento());
     const minhaInfo = rk[unidade];
     const nota = minhaInfo ? minhaInfo.nota : { geral: null, grupos: {} };
     const posicao = minhaInfo ? minhaInfo.posicao : null;
@@ -2755,7 +2920,8 @@ async function carregarMinhaAvaliacao() {
     const ultimaVisita = visitas.filter(v => v.unidade === unidade).pop() || null; // visitas vêm em ordem de data
     const [rotulo, cor, fundo] = classificaSupervisao(nota.geral);
     const medalha = posicao === 1 ? '🥇' : posicao === 2 ? '🥈' : posicao === 3 ? '🥉' : '🏅';
-    const barras = SUPERV_GRUPOS.map(([g, nome]) => {
+    const dvU = supervDef(minhaInfo && minhaInfo.visita ? minhaInfo.visita.formVersao : SUPERV_FORM_VERSAO);
+    const barras = dvU.grupos.map(([g, nome]) => {
       const p = nota.grupos[g];
       const c = classificaSupervisao(p)[1];
       return `<div style="margin-bottom:10px">
@@ -2789,7 +2955,7 @@ async function carregarMinhaAvaliacao() {
         <p class="small" style="margin:0 0 10px">Todas as respostas, observações e considerações da franqueadora na última supervisão da sua loja.</p>
         <button class="btn" onclick="baixarPdfSuperv('${escHtml(ultimaVisita.id)}')">📄 Ver e baixar o PDF</button>
       </div>` : ''}
-      <p class="small">A posição é calculada pela nota da última supervisão de cada unidade. Em breve o ranking também vai considerar faturamento, ações e avaliações nas plataformas.</p>`;
+      <p class="small">A posição na rede considera a nota da última supervisão (60%) e o faturamento do mês (40%).</p>`;
   } catch(e) {
     alvo.innerHTML = `<p class="small" style="color:#C62828">Não foi possível carregar sua avaliação agora (${escHtml(e.message)}). Tente de novo em instantes.</p>
       <button class="btn btn-secondary btn-xs" onclick="carregarMinhaAvaliacao()">🔄 Tentar de novo</button>`;
