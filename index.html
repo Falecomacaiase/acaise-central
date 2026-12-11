@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.11-2";
+const APP_VERSION = "2026.12.11-3";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -5026,9 +5026,19 @@ async function confirmarDespacho() {
     // Desconta o estoque de todos os itens do pedido numa única transação
     // atômica — seguro mesmo se outro despacho/entrada estiver salvando ao
     // mesmo tempo em outro dispositivo.
-    const deltas = {};
-    Object.entries(itens).forEach(([id, it]) => { deltas[id] = -it.qtd; });
-    const saldos = await ajustarSaldoAtomico(deltas);
+    // Pedido que já estava FORA do galpão no último inventário: a contagem
+    // já está sem esses produtos, então o despacho não desconta de novo.
+    let jaNoInventario = null;
+    try {
+      const d = await _col.doc(toDocId('baixaJaNoInventario')).get();
+      if (d.exists) jaNoInventario = (parseValue(d.data().value) || {})[chave] || null;
+    } catch(e) { throw new Error('Não foi possível conferir o inventário: ' + e.message); }
+    let saldos = {};
+    if (!jaNoInventario) {
+      const deltas = {};
+      Object.entries(itens).forEach(([id, it]) => { deltas[id] = -it.qtd; });
+      saldos = await ajustarSaldoAtomico(deltas);
+    }
 
     // Marca pedido como despachado
     pedidoAtualRomaneio.despachado = true;
@@ -5045,7 +5055,8 @@ async function confirmarDespacho() {
     await saveDocument(`saida:despacho:${Date.now()}`, {
       tipo: 'Saída', unidade: pedidoAtualRomaneio.unidade,
       numeroPedido: pedidoAtualRomaneio.numeroPedido,
-      itens, usuario: currentUser, data: new Date().toISOString()
+      itens, usuario: currentUser, data: new Date().toISOString(),
+      ...(jaNoInventario ? { semBaixaEstoque: true, motivo: 'Já estava fora do galpão no inventário de ' + new Date(jaNoInventario.inventario).toLocaleString('pt-BR') } : {})
     });
 
     // Atualiza cache local
@@ -5057,7 +5068,7 @@ async function confirmarDespacho() {
     });
 
     statusMsg.style.color = '#2E7D32';
-    statusMsg.textContent = '✅ Despachado e salvo! Imprimindo...';
+    statusMsg.textContent = jaNoInventario ? '✅ Despachado e salvo! (estoque NÃO descontado: já estava fora no inventário)' : '✅ Despachado e salvo! Imprimindo...';
     btn.textContent = '✅ Já despachado';
     btn.style.background = '#aaa';
 
@@ -5687,9 +5698,55 @@ function atualizarProgresso() {
     </div>`;
 }
 
+// ─── CORTE DO INVENTÁRIO (v2026.12.11-3) ───────────────────────────────────
+// Na contagem, os pedidos ainda NÃO despachados normalmente já saíram do galpão
+// (a loja recebe antes do despacho; só falta confirmação ou nota). A contagem
+// real já está sem esses produtos — se o despacho descontasse de novo, o
+// estoque ficaria contado duas vezes. Por isso, ao salvar o inventário, a
+// franqueadora marca quais pendentes já saíram; eles ficam no doc
+// 'baixaJaNoInventario' {chave do pedido: {inventario, numero, unidade}} e o
+// confirmarDespacho pula o desconto deles. O pedido em si não é alterado.
+async function invPedidosPendentes() {
+  _dataCache = null; // leitura fresca: pedidos novos desde o login também entram
+  const dados = await loadAllData();
+  const lista = [];
+  Object.keys(dados).filter(k => k.startsWith('pedido:')).forEach(k => {
+    try { const p = parseValue(dados[k]); if (p && p.unidade && !p.despachado && !p.cancelado && !(p.dataEnvio && Date.now() - new Date(p.dataEnvio).getTime() > 14 * 864e5)) { p._storageKey = k; lista.push(p); } } catch(e) {} // mesmo filtro do painel (14 dias)
+  });
+  return lista.sort((a, b) => String(a.unidade).localeCompare(String(b.unidade)) || new Date(a.dataEnvio) - new Date(b.dataEnvio));
+}
 async function salvarInventario() {
   const msgEl = document.getElementById('invMsg');
-  msgEl.textContent = 'Salvando...';
+  msgEl.style.color = '#555'; msgEl.textContent = 'Conferindo pedidos ainda não despachados...';
+  let pend = [];
+  try { pend = await invPedidosPendentes(); } catch(e) { msgEl.style.color = '#C62828'; msgEl.textContent = 'Erro ao ler os pedidos: ' + e.message; return; }
+  msgEl.textContent = '';
+  if (!pend.length) return salvarInventarioFinal([]);
+  const ov = document.createElement('div');
+  ov.id = 'invCorteOverlay';
+  ov.style = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px';
+  ov.innerHTML = `<div style="background:#fff;border-radius:12px;max-width:620px;width:100%;max-height:90vh;overflow:auto;padding:18px">
+    <h3 style="margin:0 0 6px">📦 Pedidos ainda não despachados (${pend.length})</h3>
+    <p class="small" style="margin:0 0 10px">Marque os pedidos que <strong>já saíram do galpão</strong> (a mercadoria NÃO está na contagem). Quando forem despachados, <strong>não vão descontar o estoque de novo</strong>. Desmarque só o que ainda está fisicamente no galpão, esperando sair.</p>
+    <label style="display:block;margin-bottom:6px;font-size:13px"><input type="checkbox" checked onchange="document.querySelectorAll('#invCorteOverlay input[data-k]').forEach(c => c.checked = this.checked)"> <strong>Marcar / desmarcar todos</strong></label>
+    ${pend.map(p => `<label style="display:flex;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid #eee;font-size:14px">
+      <input type="checkbox" data-k="${escHtml(p._storageKey)}" checked>
+      <span style="flex:1"><strong>${escHtml(p.unidade || '')}</strong> • ${escHtml(p.numeroPedido || '—')} <span class="small">• ${p.dataEnvio ? new Date(p.dataEnvio).toLocaleDateString('pt-BR') : ''}</span></span>
+      <span class="small">${Object.keys(p.itens || {}).length} itens</span></label>`).join('')}
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <button class="btn" id="invCorteOk">💾 Salvar contagem</button>
+      <button class="btn btn-secondary" onclick="document.getElementById('invCorteOverlay').remove()">Cancelar</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+  document.getElementById('invCorteOk').onclick = () => {
+    const marcados = [...ov.querySelectorAll('input[data-k]:checked')].map(c => pend.find(p => p._storageKey === c.dataset.k)).filter(Boolean);
+    ov.remove();
+    salvarInventarioFinal(marcados);
+  };
+}
+async function salvarInventarioFinal(jaSairam) {
+  const msgEl = document.getElementById('invMsg');
+  msgEl.style.color = '#555'; msgEl.textContent = 'Salvando...';
   const allItems = Object.values(CATALOGO).flat();
   allItems.forEach(item => {
     const el = document.getElementById('inv_' + item.id);
@@ -5698,10 +5755,19 @@ async function salvarInventario() {
   try {
     const tsInv = Date.now();
     await saveDocument('saldoInicial', saldoAtual);
-    await saveDocument(`inventario:${tsInv}`, { data: new Date().toISOString(), saldo: { ...saldoAtual } });
+    await saveDocument(`inventario:${tsInv}`, { data: new Date().toISOString(), saldo: { ...saldoAtual }, pedidosJaFora: jaSairam.map(p => p._storageKey) });
+    if (jaSairam.length) {
+      const ref = _col.doc(toDocId('baixaJaNoInventario'));
+      await _db.runTransaction(async tx => {
+        const s = await tx.get(ref);
+        const atual = s.exists ? (parseValue(s.data().value) || {}) : {};
+        jaSairam.forEach(p => { atual[p._storageKey] = { inventario: tsInv, numero: p.numeroPedido || '', unidade: p.unidade || '' }; });
+        tx.set(ref, { value: JSON.stringify(atual), originalKey: 'baixaJaNoInventario', updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      });
+    }
     msgEl.style.color = '#2E7D32';
-    msgEl.textContent = `✅ Contagem salva em ${new Date().toLocaleTimeString('pt-BR')}! O estoque central já está atualizado.`;
-    await registrarLog('Inventário', 'Contagem de estoque salva', currentUser, 'Central');
+    msgEl.textContent = `✅ Contagem salva em ${new Date().toLocaleTimeString('pt-BR')}! O estoque central já está atualizado.` + (jaSairam.length ? ` ${jaSairam.length} pedido(s) pendente(s) não vão descontar de novo ao despachar.` : '');
+    await registrarLog('Inventário', `Contagem de estoque salva${jaSairam.length ? ` (${jaSairam.length} pedidos pendentes já fora: ${jaSairam.map(p => p.numeroPedido || p.unidade).join(', ')})` : ''}`, currentUser, 'Central');
   } catch(e) {
     msgEl.style.color = '#C62828';
     msgEl.textContent = 'Erro ao salvar: ' + e.message;
