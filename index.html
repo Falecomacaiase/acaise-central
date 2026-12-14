@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.11-5";
+const APP_VERSION = "2026.12.14-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1271,12 +1271,13 @@ async function iniciarFuncaoAdmin() {
   let ok = null; try { ok = sessionStorage.getItem('acaise_socio_k'); } catch(e) {}
   if (salvo === 'colab') { _funcaoAdmin = 'colab'; aplicarFuncaoAdmin(); return; }
   if (salvo === 'socio' && pinHash && ok === pinHash) { _funcaoAdmin = 'socio'; aplicarFuncaoAdmin(); return; }
-  // Celular pessoal lembrado por 30 dias
+  // Escolha salva neste aparelho (até "Sair", trocar de função ou trocar o PIN)
   try {
     const lembr = JSON.parse(localStorage.getItem('acaise_socio_lembrar') || 'null');
-    if (lembr && pinHash && lembr.h === pinHash && lembr.ate > Date.now()) {
+    if (lembr && pinHash && lembr.h === pinHash) {
       _funcaoAdmin = 'socio'; sessionStorage.setItem('acaise_socio_k', pinHash); aplicarFuncaoAdmin(); return;
     }
+    if (localStorage.getItem('acaise_colab_lembrar')) { _funcaoAdmin = 'colab'; aplicarFuncaoAdmin(); return; }
   } catch(e) {}
   _funcaoAdmin = 'colab'; aplicarFuncaoAdmin(); // até escolher, fica no modo restrito
   escolherFuncaoAdmin();
@@ -1300,7 +1301,7 @@ function escolherFuncaoAdmin() {
     <div id="funcaoPinBox" class="hidden" style="margin-top:14px">
       <label class="small" style="font-weight:600">PIN dos sócios</label>
       <input type="password" id="funcaoPin" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="••••" style="font-size:20px;letter-spacing:4px;text-align:center">
-      <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px"><input type="checkbox" id="funcaoLembrar" style="width:auto;margin:0"> Este é meu celular/computador pessoal — lembrar por 30 dias</label>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px"><input type="checkbox" id="funcaoLembrar" checked style="width:auto;margin:0"> Manter como sócio neste aparelho (desmarque se a equipe usa este computador)</label>
     </div>
     <div class="error" id="funcaoErr"></div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
@@ -1319,7 +1320,7 @@ function escolherFuncaoAdmin() {
     if (!escolha) { err.textContent = 'Escolha uma das opções.'; return; }
     if (escolha === 'colab') {
       _funcaoAdmin = 'colab';
-      try { sessionStorage.removeItem('acaise_socio_k'); } catch(e) {}
+      try { sessionStorage.removeItem('acaise_socio_k'); localStorage.removeItem('acaise_socio_lembrar'); localStorage.setItem('acaise_colab_lembrar', '1'); } catch(e) {}
       m.remove(); aplicarFuncaoAdmin(); return;
     }
     const pinHash = await pinSociosHash();
@@ -1329,7 +1330,9 @@ function escolherFuncaoAdmin() {
     _funcaoAdmin = 'socio';
     try {
       sessionStorage.setItem('acaise_socio_k', pinHash);
-      if (m.querySelector('#funcaoLembrar').checked) localStorage.setItem('acaise_socio_lembrar', JSON.stringify({ h: pinHash, ate: Date.now() + 30 * 86400000 }));
+      localStorage.removeItem('acaise_colab_lembrar');
+      if (m.querySelector('#funcaoLembrar').checked) localStorage.setItem('acaise_socio_lembrar', JSON.stringify({ h: pinHash }));
+      else localStorage.removeItem('acaise_socio_lembrar');
     } catch(e) {}
     try { registrarLog('acesso_socio', '👑 Entrou como sócio', currentUser); } catch(e) {}
     m.remove(); aplicarFuncaoAdmin();
@@ -1342,7 +1345,7 @@ function escolherFuncaoAdmin() {
 function menuFuncaoAdmin() {
   if (_funcaoAdmin !== 'socio') { escolherFuncaoAdmin(); return; }
   const op = prompt('Você está como 👑 Sócio.\n\n1 = Mudar para Colaborador\n2 = Trocar o PIN dos sócios\n3 = Esquecer este aparelho (parar de lembrar)\n\nDigite o número:');
-  if (op === '1') { _funcaoAdmin = 'colab'; try { sessionStorage.removeItem('acaise_socio_k'); } catch(e) {} aplicarFuncaoAdmin(); }
+  if (op === '1') { _funcaoAdmin = 'colab'; try { sessionStorage.removeItem('acaise_socio_k'); localStorage.removeItem('acaise_socio_lembrar'); localStorage.setItem('acaise_colab_lembrar', '1'); } catch(e) {} aplicarFuncaoAdmin(); }
   else if (op === '2') definirPinSocios(false);
   else if (op === '3') { try { localStorage.removeItem('acaise_socio_lembrar'); } catch(e) {} alert('Pronto: este aparelho não será mais lembrado.'); }
 }
@@ -3052,7 +3055,7 @@ async function carregarMeusPedidos() {
           </div>
           <div style="font-size:12px;color:#777">${data}</div>
         </div>
-        <div style="font-size:13px;color:#555;margin-top:6px">${Object.keys(p.itens||{}).length} itens • R$ ${total.toFixed(2).replace('.',',')}
+        <div style="font-size:13px;color:#555;margin-top:6px">${!despachado && itensPendentes(p).length ? `<div style="color:#E65100;font-weight:600">⏳ Será entregue depois: ${escHtml(textoPendentes(p))}</div>` : ''}${Object.keys(p.itens||{}).length} itens • R$ ${total.toFixed(2).replace('.',',')}
           ${p.tipoEntrega?` • ${p.tipoEntrega==='Retirada'?'🏪 Retirada':'🚚 Entrega'}`:''}
         </div>
         ${p.observacao?`<div style="font-size:12px;color:#888;margin-top:4px;font-style:italic">💬 ${p.observacao}</div>`:''}
@@ -4649,6 +4652,42 @@ async function salvarCorrecaoPosDespacho() {
   }
 }
 
+// ── Item PENDENTE no romaneio (v2026.12.14-1) ────────────────────────────────
+// Item que faltou na separação mas ainda vai ser entregue (a mercadoria chega
+// depois que a entrega saiu): o pedido fica em aberto e o item marcado em
+// it.pendente = quantidade que falta. Item que não vai mesmo continua sendo
+// removido (✕). Preço, total e estoque não mudam; ao despachar a marca sai.
+function qtdPendente(it) { return Math.min(Number(it && it.pendente) || 0, Number(it && it.qtd) || 0); }
+function itensPendentes(p) { return Object.values((p && p.itens) || {}).filter(it => qtdPendente(it) > 0); }
+function textoPendentes(p) { return itensPendentes(p).map(it => `${fmtQtd(qtdPendente(it))}× ${it.nome}`).join(', '); }
+async function marcarPendenteRomaneio(id, qtd) {
+  const p = pedidoAtualRomaneio, it = p && p.itens[id];
+  if (!it || p.despachado) return;
+  const q = Math.max(0, Math.min(Number(it.qtd) || 0, parseFloat(String(qtd).replace(',', '.')) || 0));
+  if (q > 0) it.pendente = q; else delete it.pendente;
+  renderRomaneioBody(false);
+  const msg = document.getElementById('romaneioStatusMsg');
+  try {
+    // grava só a marca deste item (o resto da edição continua no "Salvar alterações")
+    const ref = _col.doc(toDocId(p._storageKey));
+    const gravou = await _db.runTransaction(async tx => {
+      const s = await tx.get(ref);
+      if (!s.exists) throw new Error('pedido não encontrado');
+      const atual = parseValue(s.data().value);
+      if (atual.despachado) throw new Error('este pedido já foi despachado');
+      if (!atual.itens || !atual.itens[id]) return false; // item novo, ainda não salvo
+      if (q > 0) atual.itens[id].pendente = q; else delete atual.itens[id].pendente;
+      atual.editadoPelaFranqueadora = new Date().toISOString(); // separação feita: a loja não ajusta mais
+      tx.update(ref, { value: JSON.stringify(atual), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      return true;
+    });
+    if (gravou) p.editadoPelaFranqueadora = p.editadoPelaFranqueadora || new Date().toISOString();
+    if (msg) { msg.style.color = gravou ? '#2E7D32' : '#E65100'; msg.textContent = gravou ? (q > 0 ? `⏳ ${it.nome} marcado como pendente.` : `✅ ${it.nome} não está mais pendente.`) : 'Clique em "Salvar alterações" para gravar este item.'; }
+  } catch(e) {
+    if (msg) { msg.style.color = '#C62828'; msg.textContent = 'A marca de pendente não foi salva: ' + e.message; }
+  }
+}
+
 function renderRomaneioBody(jaDespachou, modoCorrecao) {
   const pedido = pedidoAtualRomaneio;
   const dataFormatada = new Date(pedido.dataEnvio).toLocaleString('pt-BR');
@@ -4682,7 +4721,7 @@ function renderRomaneioBody(jaDespachou, modoCorrecao) {
     } else {
       // Não despachado — quantidade editável + botão remover
       linhas += `<tr style="background:${bg}" id="romaneioRow_${id}">
-        <td style="padding:7px 10px;border-bottom:1px solid #eee">${it.nome}</td>
+        <td style="padding:7px 10px;border-bottom:1px solid #eee">${it.nome}${qtdPendente(it) ? `<div style="color:#E65100;font-size:11.5px;font-weight:700">⏳ PENDENTE: falta entregar ${fmtQtd(qtdPendente(it))}${qtdPendente(it) < it.qtd ? ' de ' + fmtQtd(it.qtd) : ''}</div>` : ''}</td>
         <td style="padding:7px 10px;border-bottom:1px solid #eee;text-align:center">
           <input type="number" min="0" ${it.origemAvulso ? 'step="0.001"' : ''} value="${it.qtd}" style="width:${it.origemAvulso ? 76 : 56}px;text-align:center;padding:3px;border:1px solid #C5B3E6;border-radius:4px;font-size:13px"
             oninput="atualizarItemRomaneio('${id}', this.value)">${it.unidade && it.unidade !== 'un' ? ' <span style="font-size:12px;color:#555">' + it.unidade + '</span>' : ''}
@@ -4693,6 +4732,10 @@ function renderRomaneioBody(jaDespachou, modoCorrecao) {
             oninput="atualizarPrecoItemRomaneio('${id}', this.value)" title="Ajustar preço deste item só neste pedido">
         </td>
         <td style="padding:7px 10px;border-bottom:1px solid #eee;text-align:right" id="romaneioTotal_${id}"><strong>R$ ${(it.total||0).toFixed(2).replace('.',',')}</strong></td>
+        ${modoCorrecao ? '' : `<td class="no-print" style="padding:4px 6px;border-bottom:1px solid #eee;text-align:center;white-space:nowrap">
+          <label title="Marque se o item faltou e vai ser entregue depois" style="cursor:pointer;font-size:12px;color:${qtdPendente(it) ? '#E65100' : '#999'}"><input type="checkbox" ${qtdPendente(it) ? 'checked' : ''} onchange="marcarPendenteRomaneio('${id}', this.checked ? pedidoAtualRomaneio.itens['${id}'].qtd : 0)" style="width:18px;height:18px;margin:0;vertical-align:middle"></label>
+          ${qtdPendente(it) && it.qtd > 1 ? `<input type="number" min="0" max="${it.qtd}" step="any" value="${qtdPendente(it)}" title="Quantas unidades faltam" onchange="marcarPendenteRomaneio('${id}', this.value)" style="width:48px;text-align:center;padding:3px;border:1px solid #FFB74D;border-radius:4px;font-size:13px;margin-left:4px">` : ''}
+        </td>`}
         <td class="no-print" style="padding:4px 6px;border-bottom:1px solid #eee">
           <button onclick="removerItemRomaneio('${id}')" title="Remover item" style="background:none;border:none;cursor:pointer;color:#C62828;font-size:16px">✕</button>
         </td>
@@ -4797,10 +4840,12 @@ function renderRomaneioBody(jaDespachou, modoCorrecao) {
         <th style="padding:8px 10px;text-align:center">Qtd</th>
         <th style="padding:8px 10px;text-align:right">Preço unit.</th>
         <th style="padding:8px 10px;text-align:right">Total</th>
+        ${!jaDespachou && !modoCorrecao ? '<th class="no-print" style="padding:8px 6px;text-align:center">⏳ Pendente</th>' : ''}
         ${!jaDespachou ? '<th class="no-print" style="padding:8px 10px"></th>' : ''}
       </tr></thead>
       <tbody>${linhas}</tbody>
     </table>
+    ${!jaDespachou && itensPendentes(pedido).length ? `<div style="margin-top:12px;padding:9px 10px;border:1.5px solid #E65100;border-radius:6px;font-size:13px;color:#E65100"><strong>⏳ FALTA ENTREGAR:</strong> ${escHtml(textoPendentes(pedido))}</div>` : ''}
     <div style="margin-top:12px;padding:12px 10px;background:#F5F0FB;border-radius:6px;text-align:right">
       <div style="text-align:left;font-size:14px;font-weight:700;color:#333;margin-bottom:6px" id="romaneioTotalItens">📦 Total de itens: ${textoTotalItens(pedido.itens)}</div>
       ${desc ? `<div style="font-size:13px;color:#888">Total dos itens: <s>R$ ${totalItens.toFixed(2).replace('.',',')}</s></div>
@@ -5026,6 +5071,9 @@ async function confirmarDespacho() {
     const seguir = confirm(`Ainda há ${pedidoAtualRomaneio.itensAvulsos.length} item(ns) fora do catálogo sem preço definido. Eles NÃO vão entrar no valor do romaneio. Quer despachar mesmo assim?`);
     if (!seguir) return;
   }
+  if (itensPendentes(pedidoAtualRomaneio).length) {
+    if (!confirm(`⏳ Este pedido ainda tem item PENDENTE:\n\n${textoPendentes(pedidoAtualRomaneio)}\n\nJá foi tudo entregue?\n\nOK = sim, pode despachar (cobra o pedido inteiro)\nCancelar = voltar e esperar a entrega`)) return;
+  }
   // Confirmação obrigatória: no celular o botão de despachar ficava perto do
   // "Fechar" e já foi apertado sem querer — e o despacho dispara o boleto.
   {
@@ -5065,6 +5113,7 @@ async function confirmarDespacho() {
     }
 
     // Marca pedido como despachado
+    Object.values(itens).forEach(it => { delete it.pendente; }); // tudo entregue
     pedidoAtualRomaneio.despachado = true;
     pedidoAtualRomaneio.dataDespacho = new Date().toISOString();
     // total = valor A COBRAR do franqueado (já com desconto aplicado, se houver)
@@ -7119,6 +7168,52 @@ async function loadEstoqueEHistorico() {
   document.getElementById('historicoEntradas').innerHTML = histHtml;
 }
 
+// ── Login que fica salvo no aparelho (v2026.12.14-1) ─────────────────────────
+// Quem entrou continua entrado até tocar em "Sair". A senha fica CIFRADA no
+// localStorage com uma chave do próprio navegador (IndexedDB, não exportável):
+// copiar o localStorage não revela a senha. Ao abrir, a senha é conferida de
+// novo — se ela for trocada, o aparelho volta para a tela de login.
+function _chaveAparelho() {
+  return new Promise((ok, erro) => {
+    const r = indexedDB.open('acaise_sessao', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('k');
+    r.onerror = () => erro(r.error);
+    r.onsuccess = () => {
+      const db = r.result;
+      const g = db.transaction('k').objectStore('k').get('chave');
+      g.onerror = () => erro(g.error);
+      g.onsuccess = async () => {
+        if (g.result) return ok(g.result);
+        try {
+          const nova = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+          const t = db.transaction('k', 'readwrite');
+          t.objectStore('k').put(nova, 'chave');
+          t.oncomplete = () => ok(nova);
+          t.onerror = () => erro(t.error);
+        } catch(e) { erro(e); }
+      };
+    };
+  });
+}
+async function guardarSessaoAparelho(user, pass) {
+  try {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const c = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await _chaveAparelho(), new TextEncoder().encode(pass));
+    localStorage.setItem('acaise_sessao', JSON.stringify({ u: user, iv: [...iv], c: [...new Uint8Array(c)] }));
+  } catch(e) { console.warn('login não pôde ser salvo neste aparelho:', e); } // segue só com a sessão da aba
+}
+async function lerSessaoAparelho() {
+  try {
+    const x = JSON.parse(localStorage.getItem('acaise_sessao') || 'null');
+    if (!x) return null;
+    const p = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: new Uint8Array(x.iv) }, await _chaveAparelho(), new Uint8Array(x.c));
+    return { u: x.u, p: new TextDecoder().decode(p) };
+  } catch(e) { return null; }
+}
+function esquecerSessaoAparelho() {
+  try { ['acaise_sessao', 'acaise_socio_lembrar', 'acaise_colab_lembrar'].forEach(k => localStorage.removeItem(k)); } catch(e) {}
+}
+
 function papelDaUnidade(unit) {
   if (unit === "Franqueadora (Admin)") return "admin";
   if (unit === "INVENTÁRIO") return "inventario";
@@ -7140,9 +7235,10 @@ async function doLogin() {
   errEl.textContent = "";
   currentUser = unit;
   currentRole = papelDaUnidade(unit);
-  // Salva sessão para não perder ao recarregar. A senha vai junto (só nesta aba,
-  // some ao fechar) para a sessão ser conferida de novo ao recarregar — sem isso,
-  // bastava editar o sessionStorage no navegador para entrar como admin.
+  // Salva sessão para não perder ao recarregar. A senha vai junto para a sessão
+  // ser conferida de novo ao recarregar — sem isso, bastava editar o
+  // sessionStorage no navegador para entrar como admin.
+  guardarSessaoAparelho(unit, pass);
   sessionStorage.setItem('acaise_user', currentUser);
   sessionStorage.setItem('acaise_role', currentRole);
   sessionStorage.setItem('acaise_k', pass);
@@ -7205,6 +7301,7 @@ async function doLogin() {
 }
 
 function logout() {
+  esquecerSessaoAparelho(); // só o "Sair" (ou senha trocada) desfaz o login salvo
   currentUser = null; currentRole = null;
   sessionStorage.removeItem('acaise_user');
   sessionStorage.removeItem('acaise_role');
@@ -7243,13 +7340,27 @@ function logout() {
 
 // Restaura sessão ao recarregar a página
 async function restaurarSessao() {
-  const savedUser = sessionStorage.getItem('acaise_user');
-  const savedPass = sessionStorage.getItem('acaise_k');
-  if (!savedUser || !savedPass) return false;
+  let savedUser = sessionStorage.getItem('acaise_user');
+  let savedPass = sessionStorage.getItem('acaise_k');
+  if (!savedUser || !savedPass) {
+    const ap = await lerSessaoAparelho();
+    if (!ap || currentUser) return false; // nada salvo, ou a pessoa já entrou digitando
+    savedUser = ap.u; savedPass = ap.p;
+  }
   let ok = false;
   try { ok = await senhaConfere(savedUser, savedPass); } catch(e) { ok = false; }
-  if (!ok) { logout(); return false; }
+  if (currentUser) return false;
+  if (!ok) {
+    // Só desfaz o login salvo se a senha realmente não confere. Sem internet a
+    // lista de unidades não carrega: aí fica na tela de login sem esquecer nada.
+    if (SENHAS_HASH[savedUser] || extraUnidades.some(u => u.nome === savedUser)) logout();
+    return false;
+  }
   const savedRole = papelDaUnidade(savedUser);
+  sessionStorage.setItem('acaise_user', savedUser);
+  sessionStorage.setItem('acaise_role', savedRole);
+  sessionStorage.setItem('acaise_k', savedPass);
+  if (!localStorage.getItem('acaise_sessao')) guardarSessaoAparelho(savedUser, savedPass);
   currentUser = savedUser;
   currentRole = savedRole;
   document.getElementById('loginScreen').classList.add('hidden');
@@ -8782,6 +8893,7 @@ function renderPorUnidade(pedidos) {
           ${p.despachado ? '<span class="badge" style="margin-left:6px;background:#eee;color:#888">✅ Despachado</span>' : ''}
           ${htmlSeloRecebimento(recebimentoDoPedido(p._storageKey))}
           ${p.despachado ? '' : htmlSeloForaHorario(p)}
+          ${!p.despachado && itensPendentes(p).length ? `<span class="badge" style="margin-left:6px;background:#FFF3E0;color:#E65100">⏳ ${itensPendentes(p).length} pendente${itensPendentes(p).length > 1 ? 's' : ''}</span>` : ''}
           ${(p.itensAvulsos && p.itensAvulsos.length) ? `<span class="badge" style="margin-left:6px;background:#E3F2FD;color:#1565C0">📦 ${p.itensAvulsos.length} sem preço</span>` : ''}
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
@@ -8797,6 +8909,7 @@ function renderPorUnidade(pedidos) {
           <button class="btn btn-xs" style="background:#2E7D32;color:#fff" onclick="decidirForaHorario(${idx}, true)">✅ Aceitar para ${escHtml(fmtDiaEntrega(p.foraDoHorario.entregaPedida))}</button>
           <button class="btn btn-secondary btn-xs" onclick="decidirForaHorario(${idx}, false)">📅 Não aceitar — vai na próxima entrega</button>
         </div></div>` : ''}
+      ${!p.despachado && itensPendentes(p).length ? `<div style="margin-top:8px;padding:8px 12px;background:#FFF3E0;border-left:4px solid #E65100;border-radius:6px;font-size:13px;color:#E65100"><strong>⏳ Falta entregar:</strong> ${escHtml(textoPendentes(p))}</div>` : ''}
       <table style="margin-top:8px"><tbody>`;
     // ordem alfabética: item acrescentado no romaneio entra no meio da lista (antes ia para o fim e parecia que não tinha salvo)
     Object.values(p.itens).sort((a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR')).forEach(it => {
@@ -9750,6 +9863,7 @@ async function abrirEntradaProdutosNota(id) {
   const n = _nota(id);
   if (!n) return;
   try { await loadItemState(); } catch(e) {}
+  await carregarConfigMargens();
   _entradaNotaLinhas = [{ itemId: '', qtd: '', preco: '' }];
   _entradaNotaId = id;
   const opts = _itensCatalogoOrdenados().map(i => `<option value="${escHtml(i.nome)} · ${escHtml(i.id)}"></option>`).join('');
@@ -9782,7 +9896,12 @@ function renderLinhasEntradaNota() {
     const it = todos.find(x => x.id === l.itemId);
     const custoAnt = Number(itemState[l.itemId]?.custo) || 0;
     const preco = parseValorBR(l.preco), venda = l.itemId ? _vendaItem(l.itemId) : 0;
-    const info = it ? `<div class="small" style="margin-top:4px">Vende p/ loja: <strong>${fmtBRL(venda)}</strong> • custo anterior: ${custoAnt ? fmtBRL(custoAnt) : '—'}${preco ? ' • ' + htmlSeloMargem(margemPct(preco, venda)) : ''}${preco && custoAnt ? ` <span style="color:${preco > custoAnt ? '#C62828' : '#2E7D32'}">(${preco > custoAnt ? '▲' : '▼'} ${Math.abs((preco - custoAnt) / custoAnt * 100).toFixed(1).replace('.', ',')}%)</span>` : ''}</div>` : '';
+    const info = it ? `<div class="small" style="margin-top:4px">Vende p/ loja: <strong>${fmtBRL(venda)}</strong> • custo anterior: ${custoAnt ? fmtBRL(custoAnt) : '—'}${preco ? ' • ' + htmlSeloMargem(margemPct(preco, venda)) : ''}${preco && custoAnt ? ` <span style="color:${preco > custoAnt ? '#C62828' : '#2E7D32'}">(${preco > custoAnt ? '▲' : '▼'} ${Math.abs((preco - custoAnt) / custoAnt * 100).toFixed(1).replace('.', ',')}%)</span>` : ''}${(() => {
+      const a = _configMargens.autoPreco && preco ? calcularPrecoAuto(itemState[l.itemId], venda, preco) : null;
+      if (!a || !a.sobe) return '';
+      return a.revisar ? `<div style="color:#C62828;font-weight:600">⚠️ Para manter a margem o preço subiria ${a.alta.toFixed(0)}% (${fmtBRL(a.novo)}). Confira se o custo está por caixa/pacote. Não será aplicado sozinho.</div>`
+        : `<div style="color:#2E7D32;font-weight:600">🔁 Novo preço p/ loja: ${fmtBRL(a.novo)} (mantém ${a.alvo.toFixed(1).replace('.', ',')}%)</div>`;
+    })()}</div>` : '';
     return `<div style="border:1px solid #eee;border-radius:8px;padding:8px;margin-bottom:6px">
       <div style="display:flex;gap:6px;align-items:center">
         <input list="dlItensNota" placeholder="Produto (digite para buscar)" value="${it ? escHtml(it.nome + ' · ' + it.id) : escHtml(l.texto || '')}" onchange="_entradaNotaLinhas[${i}].texto=this.value;_entradaNotaLinhas[${i}].itemId=_idDoTextoItem(this.value);renderLinhasEntradaNota()" style="flex:1">
@@ -9841,9 +9960,24 @@ async function confirmarEntradaProdutosNota(id) {
     itens.forEach(i => { deltas[i.itemId] = (deltas[i.itemId] || 0) + i.qtd; });
     await ajustarSaldoAtomico(deltas);
     // 3) custo = preço desta compra
+    let subiram = [], revisar = [];
     await atualizarItemStateEmMassa(st => {
-      itens.forEach(i => { st[i.itemId] = { ...(st[i.itemId] || {}), custo: i.precoUnitario, custoEm: agora, custoFornecedor: n.fornecedor || '' }; });
+      subiram = []; revisar = []; // a transação pode repetir
+      itens.forEach(i => {
+        const ant = st[i.itemId] || {};
+        const novo = { ...ant, custo: i.precoUnitario, custoEm: agora, custoFornecedor: n.fornecedor || '' };
+        const venda = Number(ant.venda) || i.vendaNaEpoca;
+        const a = _configMargens.autoPreco ? calcularPrecoAuto(ant, venda, i.precoUnitario) : null;
+        if (a) {
+          novo.margemAlvo = a.alvo; novo.margemVenda = venda;
+          if (a.revisar) revisar.push(`${i.nome}: ${fmtBRL(venda)} → ${fmtBRL(a.novo)}`);
+          else if (a.sobe) { novo.venda = a.novo; novo.margemVenda = a.novo; novo.vendaAutoEm = agora; subiram.push(`${i.nome}: ${fmtBRL(venda)} → ${fmtBRL(a.novo)}`); }
+        }
+        st[i.itemId] = novo;
+      });
     });
+    if (subiram.length) { try { registrarLog('item_editado', `🔁 Preço ajustado pelo custo da nota ${n.fornecedor || ''}: ${subiram.join('; ')}`, currentUser); } catch(e) {} }
+    if (revisar.length) { try { registrarLog('item_editado', `⚠️ Preço para conferir (aumento acima de ${AUTO_PRECO_TETO}%, não aplicado): ${revisar.join('; ')}`, currentUser); } catch(e) {} }
     // 4) histórico de entradas (mesmo formato da aba Entradas de Estoque)
     let k = 0;
     for (const i of itens) {
@@ -9854,7 +9988,7 @@ async function confirmarEntradaProdutosNota(id) {
     }
     try { registrarLog('entrada_nota', `📦 Entrada pela nota ${n.fornecedor}: ${itens.map(i => i.qtd + '× ' + i.nome).join(', ')}`, currentUser); } catch(e) {}
     fecharModalNota();
-    alert(`✅ Entrada feita: ${itens.length} produto(s) somados ao estoque central e custos atualizados.`);
+    alert(`✅ Entrada feita: ${itens.length} produto(s) somados ao estoque central e custos atualizados.` + (subiram.length ? `\n\n🔁 Preço para as lojas ajustado:\n${subiram.join('\n')}` : '') + (revisar.length ? `\n\n⚠️ Conferir (aumento grande, NÃO aplicado):\n${revisar.join('\n')}` : ''));
   } catch(e) {
     msg.style.color = '#C62828';
     msg.textContent = '⚠️ A nota foi marcada, mas houve erro ao atualizar estoque/custo: ' + e.message + '. Avise o Borja antes de tentar de novo (para não somar duas vezes).';
@@ -9885,6 +10019,44 @@ let _fichaEdit = null;
 
 function metaMargemGalpao() { return Number(_configMargens.metaGalpao) || 30; }
 
+// ── Ajuste automático do preço ao franqueado (v2026.12.14-1) ────────────────
+// Ligado/desligado em 💹 Margem do Galpão (configMargens.autoPreco; só sócio).
+// Ao dar entrada numa nota com custo maior, o preço sobe para manter a MESMA
+// margem % que o item já tinha. Nunca baixa sozinho. Aumento acima de
+// AUTO_PRECO_TETO não é aplicado (costuma ser preço da unidade digitado no
+// lugar da caixa): fica avisado para conferir. A margem de referência fica em
+// margemAlvo e vale enquanto o preço não for mudado à mão (margemVenda).
+const AUTO_PRECO_TETO = 25; // %
+async function carregarConfigMargens() { // direto do banco: aba antiga não pode usar a regra velha
+  try {
+    const d = await _col.doc(toDocId('configMargens')).get();
+    _configMargens = { metaGalpao: 30, metaCmv: 35, ...(d.exists ? parseValue(d.data().value) : {}) };
+  } catch(e) {}
+}
+// st = itemState do item ANTES da compra; devolve null se não há margem de referência
+function calcularPrecoAuto(st, venda, custoNovo) {
+  const custoAnt = Number(st && st.custo) || 0;
+  if (!(custoNovo > 0) || !(venda > 0)) return null;
+  const guardada = st && st.margemAlvo != null && Math.abs((Number(st.margemVenda) || 0) - venda) < 0.005;
+  const alvo = guardada ? Number(st.margemAlvo) : custoAnt > 0 ? margemPct(custoAnt, venda) : null;
+  if (alvo === null || isNaN(alvo) || alvo < -0.01) return null;
+  const novo = Math.round(custoNovo * (1 + alvo / 100) * 100) / 100;
+  const sobe = novo > venda + 0.005, alta = (novo - venda) / venda * 100;
+  return { alvo, novo: sobe ? novo : venda, sobe, alta, revisar: sobe && alta > AUTO_PRECO_TETO };
+}
+async function alternarPrecoAuto() {
+  if (_funcaoAdmin !== 'socio') { alert('Só os sócios ligam ou desligam o ajuste automático de preço.'); return; }
+  const ligar = !_configMargens.autoPreco;
+  if (!confirm(ligar ? 'LIGAR o ajuste automático?\n\nAo dar entrada numa nota com custo maior, o preço para as lojas sobe na hora, mantendo a margem % do item.' : 'DESLIGAR o ajuste automático?\n\nOs preços atuais ficam como estão.')) return;
+  try {
+    await atualizarMapaAtomico('configMargens', 'autoPreco', ligar ? { em: new Date().toISOString() } : null);
+    _configMargens.autoPreco = ligar;
+    if (!ligar) delete _configMargens.autoPreco;
+    try { registrarLog('item_editado', `🔁 Ajuste automático de preço ${ligar ? 'LIGADO' : 'DESLIGADO'}`, currentUser); } catch(e) {}
+  } catch(e) { alert('Erro ao salvar: ' + e.message); }
+  renderMargens();
+}
+
 async function atualizarMapaAtomico(chave, id, dados) {
   const docRef = _col.doc(toDocId(chave));
   const final = await _db.runTransaction(async (t) => {
@@ -9902,7 +10074,7 @@ async function atualizarMapaAtomico(chave, id, dados) {
 
 async function iniciarMargens() {
   try { await loadItemState(); } catch(e) {}
-  try { const r = await safeGet('configMargens', true); if (r && r.value) _configMargens = { ..._configMargens, ...parseValue(r.value) }; } catch(e) {}
+  await carregarConfigMargens();
   try { const r = await safeGet('fichasCardapio', true); if (r && r.value) _fichasCardapio = parseValue(r.value) || {}; } catch(e) {}
   renderMargens();
 }
@@ -9940,7 +10112,12 @@ function renderMargens() {
       ${MOSTRAR_CMV_CARDAPIO ? `<div class="field" style="margin:0"><label>CMV máximo da loja (%)</label><input id="metaCmvIn" inputmode="decimal" value="${_configMargens.metaCmv}" style="width:110px"></div>` : ''}
       <button class="btn btn-secondary" onclick="salvarMetasMargem()">Salvar meta</button>
     </div></details>`;
-  el.innerHTML = abas + (_margensVista === 'galpao' ? htmlMargensGalpao() : htmlCmvCardapio());
+  const auto = !!_configMargens.autoPreco;
+  const quadroAuto = `<div style="background:${auto ? '#E8F5E9' : '#F5F5F5'};border-left:4px solid ${auto ? '#2E7D32' : '#999'};border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:13px">
+    <strong>🔁 Ajuste automático de preço: ${auto ? 'LIGADO' : 'DESLIGADO'}</strong>
+    <div class="small" style="margin:4px 0 8px">Quando a nota entra com custo maior, o preço para as lojas sobe e mantém a margem % do item. Não baixa sozinho. Aumento acima de ${AUTO_PRECO_TETO}% não é aplicado: fica avisado para conferir.</div>
+    ${_funcaoAdmin === 'socio' ? `<button class="btn btn-secondary btn-xs" onclick="alternarPrecoAuto()">${auto ? 'Desligar' : 'Ligar'}</button>` : '<span class="small">Só os sócios ligam ou desligam.</span>'}</div>`;
+  el.innerHTML = quadroAuto + abas + (_margensVista === 'galpao' ? htmlMargensGalpao() : htmlCmvCardapio());
 }
 
 function htmlMargensGalpao() {
