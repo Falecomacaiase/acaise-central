@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.14-1";
+const APP_VERSION = "2026.12.15-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -5105,11 +5105,17 @@ async function confirmarDespacho() {
       const d = await _col.doc(toDocId('baixaJaNoInventario')).get();
       if (d.exists) jaNoInventario = (parseValue(d.data().value) || {})[chave] || null;
     } catch(e) { throw new Error('Não foi possível conferir o inventário: ' + e.message); }
+    // Com jaNoInventario.itens {id: qtd}, só ESSA quantidade já estava fora
+    // (ex.: enxoval levado em partes); o resto desconta normalmente.
+    const parcial = jaNoInventario && jaNoInventario.itens ? jaNoInventario.itens : null;
     let saldos = {};
-    if (!jaNoInventario) {
+    if (!jaNoInventario || parcial) {
       const deltas = {};
-      Object.entries(itens).forEach(([id, it]) => { deltas[id] = -it.qtd; });
-      saldos = await ajustarSaldoAtomico(deltas);
+      Object.entries(itens).forEach(([id, it]) => {
+        const q = Math.max(0, (Number(it.qtd) || 0) - (parcial ? Number(parcial[id]) || 0 : 0));
+        if (q > 0) deltas[id] = -q;
+      });
+      if (Object.keys(deltas).length) saldos = await ajustarSaldoAtomico(deltas);
     }
 
     // Marca pedido como despachado
@@ -5129,7 +5135,7 @@ async function confirmarDespacho() {
       tipo: 'Saída', unidade: pedidoAtualRomaneio.unidade,
       numeroPedido: pedidoAtualRomaneio.numeroPedido,
       itens, usuario: currentUser, data: new Date().toISOString(),
-      ...(jaNoInventario ? { semBaixaEstoque: true, motivo: 'Já estava fora do galpão no inventário de ' + new Date(jaNoInventario.inventario).toLocaleString('pt-BR') } : {})
+      ...(parcial ? { baixaParcial: true, semBaixaItens: parcial, motivo: jaNoInventario.motivo || 'Parte já estava fora do galpão' } : jaNoInventario ? { semBaixaEstoque: true, motivo: 'Já estava fora do galpão no inventário de ' + new Date(jaNoInventario.inventario).toLocaleString('pt-BR') } : {})
     });
 
     // Atualiza cache local
@@ -5141,7 +5147,7 @@ async function confirmarDespacho() {
     });
 
     statusMsg.style.color = '#2E7D32';
-    statusMsg.textContent = jaNoInventario ? '✅ Despachado e salvo! (estoque NÃO descontado: já estava fora no inventário)' : '✅ Despachado e salvo! Imprimindo...';
+    statusMsg.textContent = parcial ? '✅ Despachado e salvo! (estoque descontado só da parte que ainda estava no galpão)' : jaNoInventario ? '✅ Despachado e salvo! (estoque NÃO descontado: já estava fora no inventário)' : '✅ Despachado e salvo! Imprimindo...';
     btn.textContent = '✅ Já despachado';
     btn.style.background = '#aaa';
 
