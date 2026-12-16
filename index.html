@@ -1067,7 +1067,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.16-5";
+const APP_VERSION = "2026.12.16-6";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -3681,7 +3681,7 @@ function switchAdminTab(tab) {
 }
 
 // ─── MANUAL DO COLABORADOR (dez/2026) ───────────────────────────────────────
-// Página pública manual/ (sem senha): avisos, checklist do dia, fichas, regras,
+// Página manual/ (senha por loja, hash em acaise_manual/acessos): avisos, checklist do dia, fichas, regras,
 // agenda e "sobre". Conteúdo fixo em manual/conteudo.js (também lido aqui).
 // Banco: coleção SEPARADA 'acaise_manual':
 //   aviso_<ts>     {kind:'aviso', titulo, texto, tipo, lojas[], ate, fixado, ativo, criadoEm, por}
@@ -3690,7 +3690,7 @@ function switchAdminTab(tab) {
 // Tudo que vem dessa coleção é gravado por página aberta: sempre escHtml.
 const _colManual = _db.collection('acaise_manual');
 const MANUAL_URL = 'https://falecomacaiase.github.io/acaise-central/manual/';
-const _man = { avisos: [], leituras: {}, data: null, chks: {}, semana: {}, aberto: null };
+const _man = { avisos: [], leituras: {}, data: null, chks: {}, semana: {}, aberto: null, acessos: {}, ed: null, rev: 0 };
 const MAN_TIPOS = { aviso: '📢 Aviso', novidade: '✨ Novidade', lote: '⚠️ Atenção: lote', produto: '🍇 Produto', regra: '📌 Regra' };
 
 function _manSlug(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
@@ -3700,12 +3700,105 @@ function carregarConteudoManual() {
   return new Promise((ok, erro) => { const s = document.createElement('script'); s.src = 'manual/conteudo.js?v=' + APP_VERSION; s.onload = () => ok(window.MANUAL); s.onerror = () => erro(new Error('manual/conteudo.js não carregou')); document.head.appendChild(s); });
 }
 
+// ── Manual: senhas por loja e edição de regras/checklist (só sócios) ──
+// Senha = nome da loja + 3 dígitos (ex.: setubal225). No banco fica só o hash
+// SHA-256 de 'acaise-manual|<LOJA>|<senha>' no doc acaise_manual/acessos {lojas:{slug: hash}}.
+function _manBaseSenha(loja) { return _manSlug((MANUAL.lojas && MANUAL.lojas[loja]) || loja).replace(/-/g, ''); }
+async function _manHash(loja, senha) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('acaise-manual|' + loja + '|' + senha));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+async function carregarConfigManual() {
+  if (!MANUAL._padrao) MANUAL._padrao = JSON.parse(JSON.stringify({ checklist: MANUAL.checklist, regras: MANUAL.regras }));
+  try {
+    const [c, a] = await Promise.all([_colManual.doc('config').get(), _colManual.doc('acessos').get()]);
+    const v = c.exists ? c.data() : {};
+    _man.rev = v.rev || 0;
+    MANUAL.checklist = Array.isArray(v.checklist) && v.checklist.length ? v.checklist : MANUAL._padrao.checklist;
+    MANUAL.regras = Array.isArray(v.regras) && v.regras.length ? v.regras : MANUAL._padrao.regras;
+    _man.personalizado = !!(v.checklist || v.regras);
+    _man.acessos = a.exists ? (a.data().lojas || {}) : {};
+  } catch(e) { console.warn(e); }
+}
+async function gerarSenhaManual(loja) {
+  if (_funcaoAdmin !== 'socio') { alert('Só os sócios geram senhas.'); return; }
+  if (_man.acessos[_manSlug(loja)] && !confirm(`Gerar uma NOVA senha para ${loja}?\n\nA senha antiga para de funcionar e quem estiver com o manual aberto vai precisar entrar de novo.`)) return;
+  const senha = _manBaseSenha(loja) + String(100 + Math.floor(Math.random() * 900));
+  try {
+    await _colManual.doc('acessos').set({ lojas: { [_manSlug(loja)]: await _manHash(loja, senha) } }, { merge: true });
+    try { registrarLog('manual_senha', `🔑 Nova senha do manual gerada para ${loja}`, 'Franqueadora', loja); } catch(e) {}
+    alert(`Senha do manual para ${loja}:\n\n${senha}\n\nAnote agora: ela não fica guardada no sistema (só dá para gerar outra).`);
+    await carregarConfigManual(); renderManual();
+  } catch(e) { alert('Erro ao gravar: ' + e.message); }
+}
+
+function abrirEditorManual() {
+  if (_funcaoAdmin !== 'socio') { alert('Só os sócios editam as regras e o checklist.'); return; }
+  _man.ed = JSON.parse(JSON.stringify({ checklist: MANUAL.checklist, regras: MANUAL.regras }));
+  renderManual();
+  setTimeout(() => { const e = document.getElementById('manEditor'); if (e) e.scrollIntoView({ behavior: 'smooth' }); }, 50);
+}
+function _manEdSet(caminho, valor) { const p = caminho.split('.'); let o = _man.ed; while (p.length > 1) o = o[p.shift()]; o[p[0]] = valor; }
+function _manEdLista(caminho) { return caminho.split('.').reduce((o, k) => o[k], _man.ed); }
+function manEdMover(caminho, i, d) { const L = _manEdLista(caminho); const j = i + d; if (j < 0 || j >= L.length) return; [L[i], L[j]] = [L[j], L[i]]; renderManual(); }
+function manEdRemover(caminho, i, oque) { if (!confirm(`Remover ${oque}?`)) return; _manEdLista(caminho).splice(i, 1); renderManual(); }
+function manEdAdd(caminho, novo) { _manEdLista(caminho).push(novo); renderManual(); }
+function _manCampo(caminho, valor, ph, larg) { return `<input value="${escHtml(valor || '')}" placeholder="${escHtml(ph)}" oninput="_manEdSet('${caminho}', this.value)" style="${larg || 'flex:1;min-width:180px'}">`; }
+function _manBotoes(lista, i, oque) { return `<span style="white-space:nowrap"><button class="btn btn-secondary btn-xs" onclick="manEdMover('${lista}',${i},-1)">↑</button> <button class="btn btn-secondary btn-xs" onclick="manEdMover('${lista}',${i},1)">↓</button> <button class="btn btn-secondary btn-xs" onclick="manEdRemover('${lista}',${i},'${oque}')">🗑️</button></span>`; }
+function htmlEditorManual() {
+  const E = _man.ed; if (!E) return '';
+  const regras = E.regras.map((g, gi) => `<div style="border:1px solid #E0E0E0;border-radius:8px;padding:10px;margin-bottom:10px;background:#fff">
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${_manCampo(`regras.${gi}.icone`, g.icone, 'ícone', 'width:50px')}${_manCampo(`regras.${gi}.nome`, g.nome, 'Nome do grupo')}${_manBotoes('regras', gi, 'o grupo ' + escHtml(g.nome).replace(/'/g, ''))}</div>
+    ${g.regras.map((r, ri) => `<div style="display:flex;gap:6px;align-items:flex-start;margin-top:6px;padding-left:14px;flex-wrap:wrap"><div style="flex:1;min-width:220px">
+      <textarea rows="2" style="width:100%" placeholder="Regra" oninput="_manEdSet('regras.${gi}.regras.${ri}.t', this.value)">${escHtml(r.t)}</textarea>
+      <input value="${escHtml(r.p || '')}" placeholder="Por quê (opcional)" style="width:100%;font-size:12px" oninput="_manEdSet('regras.${gi}.regras.${ri}.p', this.value)"></div>${_manBotoes(`regras.${gi}.regras`, ri, 'esta regra')}</div>`).join('')}
+    <button class="btn btn-secondary btn-xs" style="margin:6px 0 0 14px" onclick="manEdAdd('regras.${gi}.regras',{t:'',p:''})">+ Regra</button></div>`).join('');
+  const chk = E.checklist.map((s, si) => `<div style="border:1px solid #E0E0E0;border-radius:8px;padding:10px;margin-bottom:10px;background:#fff">
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">${_manCampo(`checklist.${si}.icone`, s.icone, 'ícone', 'width:50px')}${_manCampo(`checklist.${si}.nome`, s.nome, 'Nome (ex.: Abertura)')}${_manCampo(`checklist.${si}.dica`, s.dica, 'Dica (ex.: Antes de abrir)')}${_manBotoes('checklist', si, 'a etapa ' + escHtml(s.nome).replace(/'/g, ''))}</div>
+    ${s.itens.map((it, ii) => `<div style="display:flex;gap:6px;align-items:center;margin-top:6px;padding-left:14px;flex-wrap:wrap">${_manCampo(`checklist.${si}.itens.${ii}.t`, it.t, 'Item do checklist')}${_manCampo(`checklist.${si}.itens.${ii}.campo`, it.campo, 'Anotar? (ex.: Temperatura (°C))', 'width:190px;font-size:12px')}${_manBotoes(`checklist.${si}.itens`, ii, 'este item')}</div>`).join('')}
+    <button class="btn btn-secondary btn-xs" style="margin:6px 0 0 14px" onclick="manEdAdd('checklist.${si}.itens',{id:'${_manSlug(s.id || s.nome).slice(0, 4)}_'+Date.now().toString(36),t:''})">+ Item</button></div>`).join('');
+  return `<div id="manEditor" style="border:2px solid #6A4A72;border-radius:10px;padding:12px;margin:14px 0;background:#FAF7FB">
+    <h3 style="margin-top:0">✏️ Editar regras e checklist</h3>
+    <p class="small">O que você salvar aqui aparece no manual de todas as lojas na hora. Itens do checklist novos começam a contar a partir de hoje.</p>
+    <h4>📌 Regras</h4>${regras}<button class="btn btn-secondary btn-xs" onclick="manEdAdd('regras',{id:'g'+Date.now().toString(36),nome:'',icone:'📌',regras:[{t:'',p:''}]})">+ Grupo de regras</button>
+    <h4 style="margin-top:16px">✅ Checklist</h4>${chk}<button class="btn btn-secondary btn-xs" onclick="manEdAdd('checklist',{id:'e'+Date.now().toString(36),nome:'',icone:'✅',dica:'',itens:[{id:'i'+Date.now().toString(36),t:''}]})">+ Etapa</button>
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn" onclick="salvarEditorManual()">💾 Salvar</button><button class="btn btn-secondary" onclick="_man.ed=null;renderManual()">Cancelar</button>
+    ${_man.personalizado ? '<button class="btn btn-secondary" style="margin-left:auto" onclick="voltarPadraoManual()">↩️ Voltar ao texto original</button>' : ''}</div></div>`;
+}
+async function salvarEditorManual() {
+  const E = JSON.parse(JSON.stringify(_man.ed));
+  E.regras = E.regras.map(g => ({ ...g, nome: String(g.nome || '').trim(), regras: g.regras.map(r => ({ t: String(r.t || '').trim(), p: String(r.p || '').trim() })).filter(r => r.t) })).filter(g => g.nome && g.regras.length);
+  E.checklist = E.checklist.map(s => ({ ...s, nome: String(s.nome || '').trim(), itens: s.itens.map(i => { const o = { id: i.id, t: String(i.t || '').trim() }; if (String(i.campo || '').trim()) o.campo = String(i.campo).trim(); return o; }).filter(i => i.t) })).filter(s => s.nome && s.itens.length);
+  if (!E.regras.length || !E.checklist.length) { alert('Precisa ter pelo menos uma regra e um item de checklist.'); return; }
+  try {
+    const ref = _colManual.doc('config');
+    await _db.runTransaction(async tx => {
+      const d = await tx.get(ref); const rev = d.exists ? (d.data().rev || 0) : 0;
+      if (rev !== (_man.rev || 0)) throw new Error('Outra pessoa salvou alterações enquanto você editava. Clique em Atualizar e faça de novo.');
+      tx.set(ref, { checklist: E.checklist, regras: E.regras, rev: rev + 1, atualizadoEm: new Date().toISOString(), por: 'Sócio' });
+    });
+    try { registrarLog('manual_config', '✏️ Regras/checklist do manual atualizados', 'Franqueadora'); } catch(e) {}
+    _man.ed = null; await carregarConfigManual(); renderManual(); alert('Salvo. Já aparece no manual das lojas.');
+  } catch(e) { alert('Não salvou: ' + e.message); }
+}
+async function voltarPadraoManual() {
+  if (!confirm('Voltar regras e checklist para o texto original do sistema? As edições feitas aqui serão apagadas.')) return;
+  try { await _colManual.doc('config').set({ checklist: null, regras: null, rev: (_man.rev || 0) + 1, atualizadoEm: new Date().toISOString() }); _man.ed = null; await carregarConfigManual(); renderManual(); } catch(e) { alert('Erro: ' + e.message); }
+}
+function htmlSenhasManual() {
+  if (_funcaoAdmin !== 'socio') return '';
+  return `<details style="margin:10px 0 14px"><summary style="cursor:pointer;font-weight:700">🔑 Senhas do manual por loja (sócios)</summary>
+    <p class="small">A senha não fica guardada no sistema. Se a loja esquecer, gere outra (a antiga para de funcionar).</p>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${Object.keys(MANUAL.lojas).map(l => `<div style="border:1px solid #E0E0E0;border-radius:8px;padding:6px 10px;display:flex;gap:8px;align-items:center"><span class="small"><strong>${escHtml(l)}</strong> ${_man.acessos[_manSlug(l)] ? '✅' : '<span style="color:#C62828">sem senha</span>'}</span><button class="btn btn-secondary btn-xs" onclick="gerarSenhaManual('${escHtml(l)}')">${_man.acessos[_manSlug(l)] ? 'Nova senha' : 'Gerar'}</button></div>`).join('')}</div></details>`;
+}
+
 async function iniciarManual() {
   const el = document.getElementById('manualPainel');
   if (!el) return;
   el.innerHTML = '<p class="small">Carregando…</p>';
   try { await carregarConteudoManual(); } catch(e) { el.innerHTML = '<p style="color:#C62828">' + escHtml(e.message) + '</p>'; return; }
   if (!_man.data) _man.data = _manHoje();
+  await carregarConfigManual();
   await Promise.all([carregarAvisosManual(), carregarChecklistsManual()]);
   renderManual();
 }
@@ -3763,11 +3856,14 @@ function renderManual() {
 
   el.innerHTML = `
     <div style="background:#F5F1E8;border:1px solid #E4DDCD;border-radius:10px;padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-      <div style="flex:1;min-width:220px"><strong>Link do manual (para as equipes, sem senha):</strong><br><span class="small" style="word-break:break-all">${MANUAL_URL}</span></div>
+      <div style="flex:1;min-width:220px"><strong>Link do manual (cada loja entra com a própria senha):</strong><br><span class="small" style="word-break:break-all">${MANUAL_URL}</span></div>
       <button class="btn btn-secondary btn-xs" onclick="navigator.clipboard.writeText('${MANUAL_URL}').then(()=>alert('Link copiado.'))">📋 Copiar link</button>
       <a class="btn btn-xs" href="${MANUAL_URL}" target="_blank" rel="noopener">Abrir manual ↗</a>
       <button class="btn btn-secondary btn-xs" onclick="iniciarManual()">🔄 Atualizar</button>
+      ${_funcaoAdmin === 'socio' && !_man.ed ? '<button class="btn btn-secondary btn-xs" onclick="abrirEditorManual()">✏️ Editar regras e checklist</button>' : ''}
     </div>
+    ${htmlSenhasManual()}
+    ${htmlEditorManual()}
     <h3 style="margin-top:0">✅ Checklist das lojas</h3>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><label class="small" style="display:inline-flex;align-items:center;font-weight:600;margin:2px 12px 2px 0;">Dia: <input type="date" value="${_man.data}" max="${_manHoje()}" onchange="_man.data=this.value;carregarChecklistsManual().then(renderManual)"></label>
       <span class="small">Clique na loja para ver item por item. Quadradinhos = últimos 7 dias.</span></div>

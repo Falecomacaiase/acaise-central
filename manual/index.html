@@ -180,10 +180,12 @@ details summary{cursor:pointer;font-weight:800;color:var(--ameixa-f);padding:6px
 
 <div class="modal" id="entrada"><div class="modal-in">
   <h2>Bem-vindo ao manual 💜</h2>
-  <div class="mini">Escolha a sua loja e diga o seu nome. Fica salvo neste celular.</div>
+  <div class="mini">Escolha a sua loja, digite a senha da loja e o seu nome. Fica salvo neste celular.</div>
   <label class="campo">Sua loja<select id="selLoja"></select></label>
+  <label class="campo">Senha da loja<input id="inpSenha" type="password" autocomplete="current-password" placeholder="Senha que a franqueadora passou"></label>
   <label class="campo">Seu nome<input id="inpNome" placeholder="Ex.: Ana" maxlength="40" autocomplete="given-name"></label>
-  <button class="btn" style="width:100%;margin-top:18px" onclick="salvarEntrada()">Entrar</button>
+  <button class="btn" id="btnEntrar" style="width:100%;margin-top:18px" onclick="salvarEntrada()">Entrar</button>
+  <div class="mini" style="margin-top:10px;text-align:center">Esqueceu a senha? Peça ao responsável da loja.</div>
 </div></div>
 <div class="toast" id="toast"></div>
 
@@ -196,7 +198,7 @@ const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp
 const slug = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const hojeISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const hora = iso => { try { return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch(e) { return ''; } };
-const S = { loja: localStorage.getItem('acaise_manual_loja') || '', nome: localStorage.getItem('acaise_manual_nome') || '', avisos: [], chk: {}, cat: 'all', q: '', agenda: null, agendaTodas: false, unsub: null };
+const S = { ok: false, h: localStorage.getItem('acaise_manual_h') || '', loja: localStorage.getItem('acaise_manual_loja') || '', nome: localStorage.getItem('acaise_manual_nome') || '', avisos: [], chk: {}, cat: 'all', q: '', agenda: null, agendaTodas: false, unsub: null };
 let _col = null;
 
 function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(() => el.style.display = 'none', 2200); }
@@ -213,15 +215,30 @@ async function iniciarBanco() {
 // ── Entrada (loja + nome) ──
 function abrirEntrada() {
   $('selLoja').innerHTML = '<option value="">Selecione…</option>' + Object.keys(M.lojas).map(l => `<option ${l === S.loja ? 'selected' : ''}>${esc(l)}</option>`).join('');
-  $('inpNome').value = S.nome;
+  $('inpNome').value = S.nome; $('inpSenha').value = '';
   $('entrada').classList.add('aberta');
 }
-function salvarEntrada() {
-  const loja = $('selLoja').value, nome = $('inpNome').value.trim();
+async function hashSenhaManual(loja, senha) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('acaise-manual|' + loja + '|' + senha));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+async function lerAcessos() { const d = await _col.doc('acessos').get(); return d.exists ? (d.data().lojas || {}) : {}; }
+async function salvarEntrada() {
+  const loja = $('selLoja').value, nome = $('inpNome').value.trim(), senha = $('inpSenha').value.trim().toLowerCase();
   if (!loja) { alert('Escolha a sua loja.'); return; }
+  if (!senha) { alert('Digite a senha da loja.'); return; }
   if (!nome) { alert('Digite o seu nome.'); return; }
-  const trocouLoja = loja !== S.loja;
-  S.loja = loja; S.nome = nome;
+  if (!_col) { alert('Sem conexão. Verifique a internet e tente de novo.'); return; }
+  $('btnEntrar').disabled = true;
+  try {
+    const h = await hashSenhaManual(loja, senha);
+    const acessos = await lerAcessos();
+    if (!acessos[slug(loja)] || acessos[slug(loja)] !== h) { alert('Senha incorreta para ' + loja + '.'); return; }
+    S.h = h; localStorage.setItem('acaise_manual_h', h);
+  } catch(e) { alert('Não consegui conferir a senha. Verifique a internet.'); return; }
+  finally { $('btnEntrar').disabled = false; }
+  const trocouLoja = loja !== S.loja || !S.ok;
+  S.loja = loja; S.nome = nome; S.ok = true;
   localStorage.setItem('acaise_manual_loja', loja); localStorage.setItem('acaise_manual_nome', nome);
   $('entrada').classList.remove('aberta');
   $('btnLoja').textContent = '📍 ' + loja;
@@ -231,12 +248,15 @@ function salvarEntrada() {
 
 // ── Navegação ──
 function ir(v) {
+  if (!S.ok) { abrirEntrada(); return; }
   document.querySelectorAll('.vista').forEach(s => s.classList.toggle('ativa', s.id === 'v-' + v));
   document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('ativo', b.dataset.v === v));
   if (v === 'agenda' && !S.agenda) carregarAgenda();
   window.scrollTo(0, 0);
 }
-function renderTudo() { renderInicio(); renderChecklist(); renderFichas(); renderRegras(); renderAgenda(); renderSobre(); }
+function renderTudo() {
+  if (!S.ok) { document.querySelectorAll('.vista').forEach(v => v.innerHTML = ''); $('v-inicio').innerHTML = `<div class="ola"><h1>Olá! 👋</h1><p>Entre com a senha da sua loja para abrir o manual.</p></div><button class="btn" onclick="abrirEntrada()">Entrar</button>`; delete $('v-fichas').dataset.ok; return; }
+  renderInicio(); renderChecklist(); renderFichas(); renderRegras(); renderAgenda(); renderSobre(); }
 
 // ── Avisos ──
 function chaveLeitura() { return slug(S.loja) + '__' + slug(S.nome); }
@@ -442,12 +462,17 @@ function renderSobre() {
 
 // ── Início da página ──
 (async function () {
-  if (S.loja) $('btnLoja').textContent = '📍 ' + S.loja;
   renderTudo();
-  if (!S.loja || !S.nome) abrirEntrada();
-  try { await iniciarBanco(); escutarChecklist(); carregarAvisos(); }
-  catch(e) { toast('Sem conexão com o banco: checklist e avisos indisponíveis.'); console.warn(e); }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (S.chkData && S.chkData !== hojeISO()) escutarChecklist(); carregarAvisos(); } });
+  try {
+    await iniciarBanco();
+    // Regras/checklist editados pelos sócios na Central valem sobre o padrão do conteudo.js
+    try { const c = await _col.doc('config').get(); if (c.exists) { const v = c.data(); if (Array.isArray(v.checklist) && v.checklist.length) M.checklist = v.checklist; if (Array.isArray(v.regras) && v.regras.length) M.regras = v.regras; } } catch(e) {}
+    const acessos = S.loja && S.h ? await lerAcessos() : {};
+    S.ok = !!(S.loja && S.h && S.nome && acessos[slug(S.loja)] === S.h);
+  } catch(e) { toast('Sem conexão. Verifique a internet.'); console.warn(e); }
+  if (S.ok) { $('btnLoja').textContent = '📍 ' + S.loja; renderTudo(); escutarChecklist(); carregarAvisos(); }
+  else { localStorage.removeItem('acaise_manual_h'); S.h = ''; renderTudo(); abrirEntrada(); }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && S.ok) { if (S.chkData && S.chkData !== hojeISO()) escutarChecklist(); carregarAvisos(); } });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharFicha(); });
 })();
 </script>
