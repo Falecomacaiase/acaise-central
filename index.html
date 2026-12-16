@@ -10056,12 +10056,12 @@ async function carregarConfigMargens() { // direto do banco: aba antiga não pod
 }
 // st = itemState do item ANTES da compra; devolve null se não há margem de referência
 // Faixas de margem mínima (Borja, 16/12): comum = o franqueado acha em outro
-// fornecedor; personalizado = só conosco (marca); acabado = produção própria /
-// produto acabado. Item sem faixa = comum. Valores em configMargens.faixas.
+// fornecedor; personalizado = só conosco (marca); acabado = produção própria:
+// molhos e proteínas (Borja, 16/12). Item sem faixa = comum. Valores em configMargens.faixas.
 const FAIXAS_MARGEM = [
   ['comum', 'Comum', 'acha em outro fornecedor'],
   ['personalizado', 'Personalizado', 'só com a gente'],
-  ['acabado', 'Produto acabado', 'produção própria']
+  ['acabado', 'Produção própria', 'molhos e proteínas']
 ];
 const FAIXAS_PADRAO = { comum: 15, personalizado: 30, acabado: 40 };
 function faixaDoItem(st) { return (st && FAIXAS_PADRAO[st.faixa] !== undefined) ? st.faixa : 'comum'; }
