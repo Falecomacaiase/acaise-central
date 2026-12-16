@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.16-2";
+const APP_VERSION = "2026.12.16-3";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1261,6 +1261,7 @@ function aplicarFuncaoAdmin(persistir = true) {
     b.title = 'Trocar função (sócio / colaborador)';
   }
   if (persistir) { try { sessionStorage.setItem('acaise_funcao', _funcaoAdmin || ''); } catch(e) {} }
+  if (currentRole === 'admin') carregarPrecosPendentes();
 }
 
 // Chamado ao entrar (ou recarregar) como admin.
@@ -6727,15 +6728,14 @@ async function salvarLinhaItem(id) {
     if (!(v > 0)) { alert(`Informe um preço de venda válido para "${item.nome}".`); return; }
     if (v !== Number(st.venda || item.preco)) { patch.venda = v; mud.push(`venda ${f(st.venda || item.preco)} → ${f(v)}`); }
   }
-  let avisoAuto = '';
+  let avisoAuto = ''; let _sugestaoGestao = null;
   if (patch.custo > 0 && !('venda' in patch)) {
     await carregarConfigMargens();
     const vAtual = Number(st.venda || item.preco);
     const a = _configMargens.autoPreco ? calcularPrecoAuto(st, vAtual, patch.custo) : null;
     if (a) {
       patch.margemAlvo = a.alvo; patch.margemVenda = vAtual;
-      if (a.revisar) avisoAuto = `⚠️ Para manter a margem o preço iria de ${f(vAtual)} para ${f(a.novo)} (+${a.alta.toFixed(0)}%). Aumento grande: NÃO foi aplicado. Confira o custo (caixa x unidade) e ajuste o preço à mão.`;
-      else if (a.sobe) { patch.venda = a.novo; patch.margemVenda = a.novo; patch.vendaAutoEm = new Date().toISOString(); mud.push(`🔁 venda ${f(vAtual)} → ${f(a.novo)} (mantém ${a.alvo.toFixed(1).replace('.', ',')}%)`); avisoAuto = `🔁 Preço para as lojas ajustado: ${f(vAtual)} → ${f(a.novo)}.`; }
+      if (a.sobe) { _sugestaoGestao = { id, nome: item.nome, de: vAtual, para: a.novo, custo: patch.custo, alvo: a.alvo, revisar: a.revisar, alta: a.alta }; avisoAuto = `🔁 Sugestão de preço enviada para aprovação dos sócios: ${f(vAtual)} → ${f(a.novo)}${a.revisar ? ` (⚠️ aumento grande, +${a.alta.toFixed(0)}%: confira se o custo é da caixa ou da unidade)` : ''}. O preço das lojas ainda NÃO mudou.`; }
     }
   }
   if ('disponivel' in r && r.disponivel !== st.disponivel) { patch.disponivel = r.disponivel; mud.push(r.disponivel ? 'ativado' : 'pausado'); }
@@ -6749,6 +6749,7 @@ async function salvarLinhaItem(id) {
     delete _rascunhoItens[id];
     try { registrarLog('item_editado', `✏️ ${item.nome}: ${mud.join(' • ')}`, currentUser); } catch(e) {}
     _redesenharLinhaItem(id);
+    if (_sugestaoGestao) { try { await sugerirPreco(_sugestaoGestao, 'Gestão de Itens'); } catch(e) {} }
     if (avisoAuto) alert(`${item.nome}\n\n${avisoAuto}`);
     const b2 = document.querySelector('#gi_' + id + ' .gi-salvar');
     if (b2) { b2.textContent = '✅ Salvo'; b2.classList.add('gi-ok'); setTimeout(() => { if (b2.isConnected && !_rascunhoItens[id]) { b2.textContent = '💾 Salvar'; b2.classList.remove('gi-ok'); } }, 2500); }
@@ -9920,8 +9921,8 @@ function renderLinhasEntradaNota() {
     const info = it ? `<div class="small" style="margin-top:4px">Vende p/ loja: <strong>${fmtBRL(venda)}</strong> • custo anterior: ${custoAnt ? fmtBRL(custoAnt) : '—'}${preco ? ' • ' + htmlSeloMargem(margemPct(preco, venda)) : ''}${preco && custoAnt ? ` <span style="color:${preco > custoAnt ? '#C62828' : '#2E7D32'}">(${preco > custoAnt ? '▲' : '▼'} ${Math.abs((preco - custoAnt) / custoAnt * 100).toFixed(1).replace('.', ',')}%)</span>` : ''}${(() => {
       const a = _configMargens.autoPreco && preco ? calcularPrecoAuto(itemState[l.itemId], venda, preco) : null;
       if (!a || !a.sobe) return '';
-      return a.revisar ? `<div style="color:#C62828;font-weight:600">⚠️ Para manter a margem o preço subiria ${a.alta.toFixed(0)}% (${fmtBRL(a.novo)}). Confira se o custo está por caixa/pacote. Não será aplicado sozinho.</div>`
-        : `<div style="color:#2E7D32;font-weight:600">🔁 Novo preço p/ loja: ${fmtBRL(a.novo)} (mantém ${a.alvo.toFixed(1).replace('.', ',')}%)</div>`;
+      return a.revisar ? `<div style="color:#C62828;font-weight:600">⚠️ Para manter a margem o preço subiria ${a.alta.toFixed(0)}% (${fmtBRL(a.novo)}). Confira se o custo está por caixa/pacote. Vai para aprovação com aviso.</div>`
+        : `<div style="color:#2E7D32;font-weight:600">🔁 Sugestão p/ aprovação: ${fmtBRL(a.novo)} (mantém ${a.alvo.toFixed(1).replace('.', ',')}%)</div>`;
     })()}</div>` : '';
     return `<div style="border:1px solid #eee;border-radius:8px;padding:8px;margin-bottom:6px">
       <div style="display:flex;gap:6px;align-items:center">
@@ -9991,14 +9992,13 @@ async function confirmarEntradaProdutosNota(id) {
         const a = _configMargens.autoPreco ? calcularPrecoAuto(ant, venda, i.precoUnitario) : null;
         if (a) {
           novo.margemAlvo = a.alvo; novo.margemVenda = venda;
-          if (a.revisar) revisar.push(`${i.nome}: ${fmtBRL(venda)} → ${fmtBRL(a.novo)}`);
-          else if (a.sobe) { novo.venda = a.novo; novo.margemVenda = a.novo; novo.vendaAutoEm = agora; subiram.push(`${i.nome}: ${fmtBRL(venda)} → ${fmtBRL(a.novo)}`); }
+          if (a.sobe) subiram.push({ id: i.itemId, nome: i.nome, de: venda, para: a.novo, custo: i.precoUnitario, alvo: a.alvo, revisar: a.revisar, alta: a.alta });
         }
         st[i.itemId] = novo;
       });
     });
-    if (subiram.length) { try { registrarLog('item_editado', `🔁 Preço ajustado pelo custo da nota ${n.fornecedor || ''}: ${subiram.join('; ')}`, currentUser); } catch(e) {} }
-    if (revisar.length) { try { registrarLog('item_editado', `⚠️ Preço para conferir (aumento acima de ${AUTO_PRECO_TETO}%, não aplicado): ${revisar.join('; ')}`, currentUser); } catch(e) {} }
+    for (const x of subiram) { try { await sugerirPreco(x, 'Nota ' + (n.fornecedor || '')); } catch(e) {} }
+    if (subiram.length) { try { registrarLog('item_editado', `🔁 Sugestão de preço p/ aprovação (nota ${n.fornecedor || ''}): ${subiram.map(x => `${x.nome} ${fmtBRL(x.de)} → ${fmtBRL(x.para)}`).join('; ')}`, currentUser); } catch(e) {} }
     // 4) histórico de entradas (mesmo formato da aba Entradas de Estoque)
     let k = 0;
     for (const i of itens) {
@@ -10009,7 +10009,7 @@ async function confirmarEntradaProdutosNota(id) {
     }
     try { registrarLog('entrada_nota', `📦 Entrada pela nota ${n.fornecedor}: ${itens.map(i => i.qtd + '× ' + i.nome).join(', ')}`, currentUser); } catch(e) {}
     fecharModalNota();
-    alert(`✅ Entrada feita: ${itens.length} produto(s) somados ao estoque central e custos atualizados.` + (subiram.length ? `\n\n🔁 Preço para as lojas ajustado:\n${subiram.join('\n')}` : '') + (revisar.length ? `\n\n⚠️ Conferir (aumento grande, NÃO aplicado):\n${revisar.join('\n')}` : ''));
+    alert(`✅ Entrada feita: ${itens.length} produto(s) somados ao estoque central e custos atualizados.` + (subiram.length ? `\n\n🔁 Sugestão de preço enviada para aprovação dos sócios (o preço das lojas ainda NÃO mudou):\n${subiram.map(x => `${x.nome}: ${fmtBRL(x.de)} → ${fmtBRL(x.para)}${x.revisar ? ' ⚠️ aumento grande' : ''}`).join('\n')}` : ''));
   } catch(e) {
     msg.style.color = '#C62828';
     msg.textContent = '⚠️ A nota foi marcada, mas houve erro ao atualizar estoque/custo: ' + e.message + '. Avise o Borja antes de tentar de novo (para não somar duas vezes).';
@@ -10085,7 +10085,7 @@ function calcularPrecoAuto(st, venda, custoNovo) {
 async function alternarPrecoAuto() {
   if (_funcaoAdmin !== 'socio') { alert('Só os sócios ligam ou desligam o ajuste automático de preço.'); return; }
   const ligar = !_configMargens.autoPreco;
-  if (!confirm(ligar ? 'LIGAR o ajuste automático?\n\nAo dar entrada numa nota com custo maior, o preço para as lojas sobe na hora, mantendo a margem % do item.' : 'DESLIGAR o ajuste automático?\n\nOs preços atuais ficam como estão.')) return;
+  if (!confirm(ligar ? 'LIGAR o ajuste automático?\n\nQuando o custo subir, o sistema sugere o preço que mantém a margem e aguarda a aprovação de um sócio.' : 'DESLIGAR o ajuste automático?\n\nOs preços atuais ficam como estão.')) return;
   try {
     await atualizarMapaAtomico('configMargens', 'autoPreco', ligar ? { em: new Date().toISOString() } : null);
     _configMargens.autoPreco = ligar;
@@ -10113,6 +10113,7 @@ async function atualizarMapaAtomico(chave, id, dados) {
 async function iniciarMargens() {
   try { await loadItemState(); } catch(e) {}
   await carregarConfigMargens();
+  await carregarPrecosPendentes();
   try { const r = await safeGet('fichasCardapio', true); if (r && r.value) _fichasCardapio = parseValue(r.value) || {}; } catch(e) {}
   renderMargens();
 }
@@ -10153,10 +10154,10 @@ function renderMargens() {
   const auto = !!_configMargens.autoPreco;
   const quadroAuto = `<div style="background:${auto ? '#E8F5E9' : '#F5F5F5'};border-left:4px solid ${auto ? '#2E7D32' : '#999'};border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:13px">
     <strong>🔁 Ajuste automático de preço: ${auto ? 'LIGADO' : 'DESLIGADO'}</strong>
-    <div class="small" style="margin:4px 0 8px">Quando o custo sobe (nota ou Gestão de Itens), o preço para as lojas sobe e mantém a margem % do item, nunca abaixo do mínimo da faixa. Item a preço de custo continua a preço de custo. Não baixa sozinho. Aumento acima de ${AUTO_PRECO_TETO}% não é aplicado: fica avisado para conferir.</div>
+    <div class="small" style="margin:4px 0 8px">Quando o custo sobe (nota ou Gestão de Itens), o sistema calcula o preço que mantém a margem % do item (nunca abaixo do mínimo da faixa) e manda para <strong>aprovação dos sócios</strong>: o preço das lojas só muda depois do ✅. Item a preço de custo segue o custo. Nunca sugere baixar.</div>
     ${_funcaoAdmin === 'socio' ? `<button class="btn btn-secondary btn-xs" onclick="alternarPrecoAuto()">${auto ? 'Desligar' : 'Ligar'}</button>` : '<span class="small">Só os sócios ligam ou desligam.</span>'}</div>
   ${htmlQuadroFaixas()}`;
-  el.innerHTML = quadroAuto + abas + (_margensVista === 'galpao' ? htmlMargensGalpao() : htmlCmvCardapio());
+  el.innerHTML = htmlPrecosPendentes() + quadroAuto + abas + (_margensVista === 'galpao' ? htmlMargensGalpao() : htmlCmvCardapio());
 }
 
 function htmlMargensGalpao() {
@@ -10190,6 +10191,50 @@ function htmlMargensGalpao() {
       <td>${_funcaoAdmin === 'socio' ? `<select onchange="definirFaixaItem('${l.it.id}', this.value)" style="font-size:12px;padding:3px">${FAIXAS_MARGEM.map(([k, n]) => `<option value="${k}" ${faixaDoItem(itemState[l.it.id]) === k ? 'selected' : ''}>${n}</option>`).join('')}</select>` : escHtml(FAIXAS_MARGEM.find(x => x[0] === faixaDoItem(itemState[l.it.id]))[1])}</td></tr>`).join('') || '<tr><td colspan="6" class="small">Nenhum item.</td></tr>'}
     </tbody></table></div>
     <div class="small" style="margin-top:6px">"Preço p/ meta" = custo + ${metaMargemGalpao()}%, o menor preço ao franqueado que deixa o item 🟢. Para alterar o preço, use ⚙️ Gestão de Itens.</div>`;
+}
+
+// ── Aprovação de preço (Borja, 16/12): o automático só SUGERE; o preço das
+// lojas muda quando um sócio aprova. Doc 'precosPendentes' {id: sugestão}.
+let _precosPendentes = {};
+async function sugerirPreco(x, origem) {
+  await atualizarMapaAtomico('precosPendentes', x.id, { nome: x.nome, de: x.de, para: x.para, custo: x.custo, alvo: x.alvo, revisar: !!x.revisar, origem, em: new Date().toISOString(), por: currentUser });
+}
+async function carregarPrecosPendentes() {
+  try { const d = await _col.doc(toDocId('precosPendentes')).get(); _precosPendentes = d.exists ? (parseValue(d.data().value) || {}) : {}; } catch(e) {}
+  const b = document.getElementById('tabBtnMargens');
+  const n = Object.keys(_precosPendentes).length;
+  if (b) b.textContent = '💹 Margem do Galpão' + (n ? ` (🔔 ${n})` : '');
+  return _precosPendentes;
+}
+function htmlPrecosPendentes() {
+  const L = Object.entries(_precosPendentes);
+  if (!L.length) return '';
+  const socio = _funcaoAdmin === 'socio';
+  return `<div style="border:2px solid #E65100;background:#FFF8E1;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px">
+    <strong style="color:#E65100">🔔 ${L.length} preço(s) aguardando aprovação</strong> <span class="small">— o custo subiu; o preço das lojas só muda se um sócio aprovar.</span>
+    <div style="overflow-x:auto"><table style="margin-top:6px;font-size:12.5px"><thead><tr><th>Item</th><th>Custo novo</th><th>Preço hoje</th><th>Sugerido</th><th>Origem</th>${socio ? '<th></th>' : ''}</tr></thead><tbody>
+    ${L.map(([id, x]) => {
+      const atual = _vendaItem(id);
+      return `<tr><td>${escHtml(x.nome)}${x.revisar ? '<div style="color:#C62828;font-size:11.5px">⚠️ aumento grande: confira o custo</div>' : ''}</td><td>${fmtBRL(x.custo)}</td><td>${fmtBRL(atual)}</td><td><strong>${fmtBRL(x.para)}</strong> <span class="small">(${Number(x.alvo).toFixed(1).replace('.', ',')}%)</span></td><td class="small">${escHtml(x.origem || '')}<br>${fmtDataHora(x.em)}</td>
+      ${socio ? `<td style="white-space:nowrap"><button class="btn btn-xs" style="background:#2E7D32;color:#fff" onclick="decidirPreco(['${id}'], true)">✅ Aprovar</button> <button class="btn btn-secondary btn-xs" onclick="decidirPreco(['${id}'], false)">✕ Recusar</button></td>` : ''}</tr>`;
+    }).join('')}</tbody></table></div>
+    ${socio && L.length > 1 ? `<button class="btn btn-xs" style="margin-top:6px;background:#2E7D32;color:#fff" onclick="decidirPreco(Object.keys(_precosPendentes), true)">✅ Aprovar todos</button>` : ''}
+    ${socio ? '' : '<div class="small" style="margin-top:6px">Só os sócios aprovam.</div>'}</div>`;
+}
+async function decidirPreco(ids, aprovar) {
+  if (_funcaoAdmin !== 'socio') { alert('Só os sócios aprovam preços.'); return; }
+  await carregarPrecosPendentes();
+  const L = ids.map(id => [id, _precosPendentes[id]]).filter(x => x[1]);
+  if (!L.length) { renderMargens(); return; }
+  if (!confirm(aprovar ? `Aprovar ${L.length} preço(s)? Passa a valer para TODAS as lojas nos próximos pedidos.\n\n${L.map(([id, x]) => `${x.nome}: ${fmtBRL(_vendaItem(id))} → ${fmtBRL(x.para)}`).join('\n')}` : `Recusar ${L.length} sugestão(ões)? O preço continua como está.`)) return;
+  try {
+    const agora = new Date().toISOString();
+    if (aprovar) await atualizarItemStateEmMassa(st => { L.forEach(([id, x]) => { st[id] = { ...(st[id] || {}), venda: x.para, margemAlvo: x.alvo, margemVenda: x.para, vendaAutoEm: agora }; }); });
+    for (const [id] of L) await atualizarMapaAtomico('precosPendentes', id, null);
+    try { registrarLog('item_editado', `${aprovar ? '✅ Preço aprovado' : '✕ Sugestão recusada'}: ${L.map(([id, x]) => `${x.nome} ${fmtBRL(x.de)} → ${fmtBRL(x.para)}`).join('; ')}`, currentUser); } catch(e) {}
+  } catch(e) { alert('Erro ao gravar: ' + e.message); }
+  await carregarPrecosPendentes();
+  renderMargens();
 }
 
 function htmlQuadroFaixas() {
