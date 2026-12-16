@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.16-1";
+const APP_VERSION = "2026.12.16-2";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -6727,6 +6727,17 @@ async function salvarLinhaItem(id) {
     if (!(v > 0)) { alert(`Informe um preço de venda válido para "${item.nome}".`); return; }
     if (v !== Number(st.venda || item.preco)) { patch.venda = v; mud.push(`venda ${f(st.venda || item.preco)} → ${f(v)}`); }
   }
+  let avisoAuto = '';
+  if (patch.custo > 0 && !('venda' in patch)) {
+    await carregarConfigMargens();
+    const vAtual = Number(st.venda || item.preco);
+    const a = _configMargens.autoPreco ? calcularPrecoAuto(st, vAtual, patch.custo) : null;
+    if (a) {
+      patch.margemAlvo = a.alvo; patch.margemVenda = vAtual;
+      if (a.revisar) avisoAuto = `⚠️ Para manter a margem o preço iria de ${f(vAtual)} para ${f(a.novo)} (+${a.alta.toFixed(0)}%). Aumento grande: NÃO foi aplicado. Confira o custo (caixa x unidade) e ajuste o preço à mão.`;
+      else if (a.sobe) { patch.venda = a.novo; patch.margemVenda = a.novo; patch.vendaAutoEm = new Date().toISOString(); mud.push(`🔁 venda ${f(vAtual)} → ${f(a.novo)} (mantém ${a.alvo.toFixed(1).replace('.', ',')}%)`); avisoAuto = `🔁 Preço para as lojas ajustado: ${f(vAtual)} → ${f(a.novo)}.`; }
+    }
+  }
   if ('disponivel' in r && r.disponivel !== st.disponivel) { patch.disponivel = r.disponivel; mud.push(r.disponivel ? 'ativado' : 'pausado'); }
   if ('restritoUnidades' in r) { patch.restritoUnidades = r.restritoUnidades; mud.push(r.restritoUnidades.length ? 'lojas: só ' + r.restritoUnidades.join(', ') : 'lojas: todas'); }
   const btn = document.querySelector('#gi_' + id + ' .gi-salvar');
@@ -6738,6 +6749,7 @@ async function salvarLinhaItem(id) {
     delete _rascunhoItens[id];
     try { registrarLog('item_editado', `✏️ ${item.nome}: ${mud.join(' • ')}`, currentUser); } catch(e) {}
     _redesenharLinhaItem(id);
+    if (avisoAuto) alert(`${item.nome}\n\n${avisoAuto}`);
     const b2 = document.querySelector('#gi_' + id + ' .gi-salvar');
     if (b2) { b2.textContent = '✅ Salvo'; b2.classList.add('gi-ok'); setTimeout(() => { if (b2.isConnected && !_rascunhoItens[id]) { b2.textContent = '💾 Salvar'; b2.classList.remove('gi-ok'); } }, 2500); }
   } catch(e) {
@@ -10043,13 +10055,30 @@ async function carregarConfigMargens() { // direto do banco: aba antiga não pod
   } catch(e) {}
 }
 // st = itemState do item ANTES da compra; devolve null se não há margem de referência
+// Faixas de margem mínima (Borja, 16/12): comum = o franqueado acha em outro
+// fornecedor; personalizado = só conosco (marca); acabado = produção própria /
+// produto acabado. Item sem faixa = comum. Valores em configMargens.faixas.
+const FAIXAS_MARGEM = [
+  ['comum', 'Comum', 'acha em outro fornecedor'],
+  ['personalizado', 'Personalizado', 'só com a gente'],
+  ['acabado', 'Produto acabado', 'produção própria']
+];
+const FAIXAS_PADRAO = { comum: 15, personalizado: 30, acabado: 40 };
+function faixaDoItem(st) { return (st && FAIXAS_PADRAO[st.faixa] !== undefined) ? st.faixa : 'comum'; }
+function minimoDaFaixa(st) {
+  const fx = { ...FAIXAS_PADRAO, ...(_configMargens.faixas || {}) };
+  return Number(fx[faixaDoItem(st)]) || 0;
+}
+function precoComMargem(custo, pct) { return Math.ceil(custo * (1 + pct / 100) * 100 - 1e-6) / 100; }
 function calcularPrecoAuto(st, venda, custoNovo) {
   const custoAnt = Number(st && st.custo) || 0;
   if (!(custoNovo > 0) || !(venda > 0)) return null;
   const guardada = st && st.margemAlvo != null && Math.abs((Number(st.margemVenda) || 0) - venda) < 0.005;
-  const alvo = guardada ? Number(st.margemAlvo) : custoAnt > 0 ? margemPct(custoAnt, venda) : null;
-  if (alvo === null || isNaN(alvo) || alvo < -0.01) return null;
-  const novo = Math.round(custoNovo * (1 + alvo / 100) * 100) / 100;
+  let alvo = guardada ? Number(st.margemAlvo) : custoAnt > 0 ? margemPct(custoAnt, venda) : null;
+  // Preço igual ao custo de propósito (operações próprias): continua a custo.
+  if (alvo !== null && Math.abs(alvo) < 0.01) return { alvo: 0, novo: custoNovo > venda ? custoNovo : venda, sobe: custoNovo > venda + 0.005, alta: (custoNovo - venda) / venda * 100, revisar: false };
+  alvo = Math.max(alvo === null || isNaN(alvo) ? 0 : alvo, minimoDaFaixa(st));
+  const novo = precoComMargem(custoNovo, alvo);
   const sobe = novo > venda + 0.005, alta = (novo - venda) / venda * 100;
   return { alvo, novo: sobe ? novo : venda, sobe, alta, revisar: sobe && alta > AUTO_PRECO_TETO };
 }
@@ -10124,8 +10153,9 @@ function renderMargens() {
   const auto = !!_configMargens.autoPreco;
   const quadroAuto = `<div style="background:${auto ? '#E8F5E9' : '#F5F5F5'};border-left:4px solid ${auto ? '#2E7D32' : '#999'};border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:13px">
     <strong>🔁 Ajuste automático de preço: ${auto ? 'LIGADO' : 'DESLIGADO'}</strong>
-    <div class="small" style="margin:4px 0 8px">Quando a nota entra com custo maior, o preço para as lojas sobe e mantém a margem % do item. Não baixa sozinho. Aumento acima de ${AUTO_PRECO_TETO}% não é aplicado: fica avisado para conferir.</div>
-    ${_funcaoAdmin === 'socio' ? `<button class="btn btn-secondary btn-xs" onclick="alternarPrecoAuto()">${auto ? 'Desligar' : 'Ligar'}</button>` : '<span class="small">Só os sócios ligam ou desligam.</span>'}</div>`;
+    <div class="small" style="margin:4px 0 8px">Quando o custo sobe (nota ou Gestão de Itens), o preço para as lojas sobe e mantém a margem % do item, nunca abaixo do mínimo da faixa. Item a preço de custo continua a preço de custo. Não baixa sozinho. Aumento acima de ${AUTO_PRECO_TETO}% não é aplicado: fica avisado para conferir.</div>
+    ${_funcaoAdmin === 'socio' ? `<button class="btn btn-secondary btn-xs" onclick="alternarPrecoAuto()">${auto ? 'Desligar' : 'Ligar'}</button>` : '<span class="small">Só os sócios ligam ou desligam.</span>'}</div>
+  ${htmlQuadroFaixas()}`;
   el.innerHTML = quadroAuto + abas + (_margensVista === 'galpao' ? htmlMargensGalpao() : htmlCmvCardapio());
 }
 
@@ -10151,14 +10181,88 @@ function htmlMargensGalpao() {
       <input type="text" id="margBusca" placeholder="🔍 Buscar item" value="${escHtml(f.busca)}" oninput="buscarMargens(this.value)" style="flex:2;min-width:160px">
       <select onchange="_margensFiltro.cat=this.value;renderMargens()" style="flex:1;min-width:140px"><option value="">Todas as categorias</option>${Object.keys(CATALOGO).map(c => `<option ${f.cat === c ? 'selected' : ''}>${escHtml(c)}</option>`).join('')}</select>
     </div>
-    <div style="overflow-x:auto"><table><thead><tr><th>Item</th><th style="text-align:right">Custo</th><th style="text-align:right">Venda loja</th><th>Margem</th><th style="text-align:right">Preço p/ meta</th></tr></thead><tbody>
+    <div style="overflow-x:auto"><table><thead><tr><th>Item</th><th style="text-align:right">Custo</th><th style="text-align:right">Venda loja</th><th>Margem</th><th style="text-align:right">Preço p/ meta</th><th>Faixa</th></tr></thead><tbody>
     ${vis.map(l => `<tr><td>${escHtml(l.it.nome)}${l.em ? `<div class="small">${fmtDataCurta(l.em)}${l.forn ? ' • ' + escHtml(l.forn) : ''}</div>` : ''}</td>
       <td style="text-align:right">${l.custo ? fmtBRL(l.custo) : '—'}</td>
       <td style="text-align:right">${fmtBRL(l.venda)}</td>
       <td>${htmlSeloMargem(l.pct)}${l.custo && l.venda ? `<div class="small">${fmtBRL(l.venda - l.custo)}</div>` : ''}</td>
-      <td style="text-align:right">${l.custo ? `<strong style="color:${l.venda < l.custo * (1 + meta) - 0.005 ? '#C62828' : '#2E7D32'}">${fmtBRL(l.custo * (1 + meta))}</strong>` : '—'}</td></tr>`).join('') || '<tr><td colspan="5" class="small">Nenhum item.</td></tr>'}
+      <td style="text-align:right">${l.custo ? `<strong style="color:${l.venda < l.custo * (1 + meta) - 0.005 ? '#C62828' : '#2E7D32'}">${fmtBRL(l.custo * (1 + meta))}</strong>` : '—'}</td>
+      <td>${_funcaoAdmin === 'socio' ? `<select onchange="definirFaixaItem('${l.it.id}', this.value)" style="font-size:12px;padding:3px">${FAIXAS_MARGEM.map(([k, n]) => `<option value="${k}" ${faixaDoItem(itemState[l.it.id]) === k ? 'selected' : ''}>${n}</option>`).join('')}</select>` : escHtml(FAIXAS_MARGEM.find(x => x[0] === faixaDoItem(itemState[l.it.id]))[1])}</td></tr>`).join('') || '<tr><td colspan="6" class="small">Nenhum item.</td></tr>'}
     </tbody></table></div>
     <div class="small" style="margin-top:6px">"Preço p/ meta" = custo + ${metaMargemGalpao()}%, o menor preço ao franqueado que deixa o item 🟢. Para alterar o preço, use ⚙️ Gestão de Itens.</div>`;
+}
+
+function htmlQuadroFaixas() {
+  const fx = { ...FAIXAS_PADRAO, ...(_configMargens.faixas || {}) };
+  const socio = _funcaoAdmin === 'socio';
+  const cont = {}; Object.values(CATALOGO).flat().forEach(i => { const k = faixaDoItem(itemState[i.id]); cont[k] = (cont[k] || 0) + 1; });
+  return `<div style="border:1px solid #E1D5F0;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px">
+    <strong>🏷️ Faixas de margem mínima</strong> <span class="small">— o preço nunca fica abaixo do mínimo da faixa do item (item sem faixa = Comum).</span>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;align-items:flex-end">
+      ${FAIXAS_MARGEM.map(([k, n, d]) => `<div class="field" style="margin:0"><label>${n} <span class="small">(${d}) • ${cont[k] || 0} itens</span></label><input id="fx_${k}" inputmode="decimal" value="${fx[k]}" style="width:90px" ${socio ? '' : 'disabled'}> %</div>`).join('')}
+      ${socio ? `<button class="btn btn-secondary btn-xs" onclick="salvarFaixasMargem()">Salvar %</button>
+      <button class="btn btn-xs" onclick="previaMinimosFaixa()">📈 Aplicar mínimos (ver antes)</button>` : ''}
+    </div>
+    ${socio ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;align-items:center" class="small">Classificar uma categoria inteira:
+      <select id="fxCat">${Object.keys(CATALOGO).map(c => `<option>${escHtml(c)}</option>`).join('')}</select> →
+      <select id="fxCatFaixa">${FAIXAS_MARGEM.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>
+      <button class="btn btn-secondary btn-xs" onclick="classificarCategoriaFaixa()">Aplicar à categoria</button></div>` : ''}
+  </div>`;
+}
+async function salvarFaixasMargem() {
+  const novo = {};
+  for (const [k, n] of FAIXAS_MARGEM) {
+    const v = parseValorBR(document.getElementById('fx_' + k).value);
+    if (!(v >= 0 && v <= 500)) { alert(`Confira o % de ${n}.`); return; }
+    novo[k] = v;
+  }
+  try {
+    await atualizarMapaAtomico('configMargens', 'faixas', novo);
+    _configMargens.faixas = novo;
+    try { registrarLog('item_editado', `🏷️ Faixas de margem: ${FAIXAS_MARGEM.map(([k, n]) => n + ' ' + novo[k] + '%').join(', ')}`, currentUser); } catch(e) {}
+  } catch(e) { alert('Erro ao salvar: ' + e.message); }
+  renderMargens();
+}
+async function definirFaixaItem(id, faixa) {
+  try { await atualizarItemStateAtomico(id, { faixa }); } catch(e) { alert('Erro ao salvar: ' + e.message); }
+  renderMargens();
+}
+async function classificarCategoriaFaixa() {
+  const cat = document.getElementById('fxCat').value, faixa = document.getElementById('fxCatFaixa').value;
+  const ids = (CATALOGO[cat] || []).map(i => i.id);
+  const nome = FAIXAS_MARGEM.find(x => x[0] === faixa)[1];
+  if (!confirm(`Marcar os ${ids.length} itens de "${cat}" como ${nome}?\n\nOs preços NÃO mudam agora; para isso use "Aplicar mínimos".`)) return;
+  try {
+    await atualizarItemStateEmMassa(st => { ids.forEach(id => { st[id] = { ...(st[id] || {}), faixa }; }); });
+    try { registrarLog('item_editado', `🏷️ ${cat}: ${ids.length} itens marcados como ${nome}`, currentUser); } catch(e) {}
+  } catch(e) { alert('Erro ao salvar: ' + e.message); }
+  renderMargens();
+}
+function _itensAbaixoDaFaixa() {
+  return Object.values(CATALOGO).flat().map(it => {
+    const st = itemState[it.id] || {}, c = Number(st.custo) || 0, v = _vendaItem(it.id);
+    if (!(c > 0) || !(v > 0)) return null;
+    if (Math.abs(v - c) < 0.005) return null; // a preço de custo de propósito
+    const min = minimoDaFaixa(st);
+    if (margemPct(c, v) >= min - 1e-9) return null;
+    return { id: it.id, nome: st.nomeCustom || it.nome, c, v, min, novo: precoComMargem(c, min) };
+  }).filter(Boolean);
+}
+async function previaMinimosFaixa() {
+  if (_funcaoAdmin !== 'socio') return;
+  const L = _itensAbaixoDaFaixa();
+  if (!L.length) { alert('✅ Todos os itens com custo já estão no mínimo da faixa.'); return; }
+  if (!confirm(`${L.length} item(ns) abaixo do mínimo da faixa:\n\n${L.map(l => `${l.nome}: ${fmtBRL(l.v)} → ${fmtBRL(l.novo)} (mín. ${l.min}%)`).join('\n')}\n\nAplicar esses preços para TODAS as lojas? (itens a preço de custo ficam como estão; pedidos já lançados não mudam)`)) return;
+  const agora = new Date().toISOString(), antes = {};
+  try {
+    await atualizarItemStateEmMassa(st => {
+      L.forEach(l => { const a = st[l.id] || {}; antes[l.id] = { venda: a.venda ?? null }; st[l.id] = { ...a, venda: l.novo, margemAlvo: l.min, margemVenda: l.novo, vendaAjusteFaixaEm: agora }; });
+    });
+    await saveDocument('backupPrecosFaixa_' + agora.replace(/[:.]/g, '-'), { em: agora, antes });
+    try { registrarLog('item_editado', `📈 Mínimo da faixa aplicado: ${L.map(l => `${l.nome} ${fmtBRL(l.v)} → ${fmtBRL(l.novo)}`).join('; ')}`, currentUser); } catch(e) {}
+    alert(`✅ ${L.length} preço(s) atualizado(s).`);
+  } catch(e) { alert('Erro ao aplicar: ' + e.message); }
+  renderMargens();
 }
 
 let _tmMargBusca = null;
