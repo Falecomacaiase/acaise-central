@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Manual do Colaborador · Açaí-se</title>
+<meta name="theme-color" content="#5B2E4A">
+<link rel="icon" href="../acaise-logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&display=swap" rel="stylesheet">
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="conteudo.js"></script>
+<style>
+/* Sistema de marca "Leve": marfim, verde rifle, ameixa (1 destaque por tela) */
+:root{
+  --marfim:#F5F1E8; --papel:#FFFDF8; --rifle:#424832; --ameixa:#6A4A72; --ameixa-f:#5B2E4A;
+  --oliva:#7D7956; --rosa:#D9B9BF; --rosa-c:#F1E4E3; --linha:#E4DDCD; --suave:#6F6E5E;
+  --ok:#4F6B3A; --alerta:#A0442C;
+  --serif:'Fraunces',Georgia,serif; --sans:'Nunito Sans',system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--marfim);color:var(--rifle);font-family:var(--sans);font-size:15px;-webkit-tap-highlight-color:transparent}
+button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}
+h1,h2,h3{font-family:var(--serif);font-weight:600;margin:0;letter-spacing:-.01em;text-wrap:balance}
+.topo{position:sticky;top:0;z-index:20;background:var(--marfim);border-bottom:1px solid var(--linha);padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
+.topo-in{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:12px}
+.topo img{height:30px}
+.topo .tit{font-family:var(--serif);font-size:16px;line-height:1.1}
+.topo .tit small{display:block;font-family:var(--sans);font-size:11.5px;color:var(--suave);font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.topo .loja{margin-left:auto;background:var(--papel);border:1px solid var(--linha);border-radius:999px;padding:6px 12px;font-size:12.5px;font-weight:800;cursor:pointer;white-space:nowrap}
+main{max-width:760px;margin:0 auto;padding:18px 16px calc(96px + env(safe-area-inset-bottom))}
+.vista{display:none}.vista.ativa{display:block}
+.nav{position:fixed;left:0;right:0;bottom:0;z-index:25;background:var(--papel);border-top:1px solid var(--linha);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+.nav-in{max-width:760px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr)}
+.nav button{background:none;border:0;padding:6px 2px;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px;font-weight:700;color:var(--suave);cursor:pointer;position:relative}
+.nav button .ic{font-size:20px;line-height:1.1;filter:grayscale(1);opacity:.75}
+.nav button.ativo{color:var(--ameixa-f)}
+.nav button.ativo .ic{filter:none;opacity:1}
+.nav .bolinha{position:absolute;top:2px;right:calc(50% - 20px);background:var(--alerta);color:#fff;font-size:10px;border-radius:999px;padding:1px 5px;font-weight:800}
+.ola{margin:4px 0 16px}
+.ola h1{font-size:26px}
+.ola p{margin:4px 0 0;color:var(--suave)}
+.cartao{background:var(--papel);border:1px solid var(--linha);border-radius:16px;padding:16px;margin-bottom:12px}
+.cartao h2{font-size:18px;margin-bottom:6px}
+.rotulo{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--suave);margin:22px 0 8px}
+.rotulo:first-child{margin-top:0}
+.btn{background:var(--ameixa);color:#fff;border:0;border-radius:12px;padding:11px 16px;font-weight:800;cursor:pointer}
+.btn.claro{background:var(--rosa-c);color:var(--ameixa-f)}
+.btn.linha{background:none;border:1px solid var(--linha);color:var(--rifle)}
+.btn:disabled{opacity:.5}
+.barra{height:10px;background:var(--rosa-c);border-radius:999px;overflow:hidden}
+.barra i{display:block;height:100%;background:var(--ameixa);border-radius:999px;transition:width .3s}
+.mini{font-size:12.5px;color:var(--suave)}
+.aviso{border-left:4px solid var(--ameixa)}
+.aviso.lote{border-left-color:var(--alerta)}
+.aviso.novidade{border-left-color:var(--oliva)}
+.aviso .tag{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:var(--rosa-c);color:var(--ameixa-f);padding:3px 8px;border-radius:999px}
+.aviso.lote .tag{background:#F6E1DA;color:var(--alerta)}
+.aviso.novidade .tag{background:#E9E8DA;color:var(--ok)}
+.aviso h3{font-size:17px;margin:8px 0 4px}
+.aviso .txt{white-space:pre-wrap;line-height:1.5}
+.aviso .pe{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px}
+.lido{color:var(--ok);font-weight:800;font-size:13px}
+.vazio{color:var(--suave);text-align:center;padding:18px 8px;font-size:14px}
+/* checklist */
+.secao-chk{margin-bottom:14px}
+.secao-chk .cab{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.secao-chk .cab h2{font-size:19px}
+.secao-chk .cab .cont{margin-left:auto;font-weight:800;font-size:13px;color:var(--suave)}
+.item{display:flex;gap:12px;align-items:flex-start;background:var(--papel);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;margin-bottom:8px;cursor:pointer;user-select:none}
+.item .cx{flex:none;width:26px;height:26px;border-radius:8px;border:2px solid var(--oliva);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;margin-top:1px}
+.item.feito{background:#F3F1E6}
+.item.feito .cx{background:var(--ok);border-color:var(--ok)}
+.item.feito .t{color:var(--suave)}
+.item .t{line-height:1.4;font-weight:600}
+.item .quem{font-size:11.5px;color:var(--suave);margin-top:3px;font-weight:600}
+.item input{margin-top:8px;width:120px;padding:7px 10px;border:1px solid var(--linha);border-radius:10px;background:#fff}
+/* fichas */
+.busca{width:100%;padding:12px 14px;border:1px solid var(--linha);border-radius:12px;background:var(--papel);margin-bottom:10px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;margin-bottom:12px;scrollbar-width:none}
+.chip{flex:none;border:1px solid var(--linha);background:var(--papel);border-radius:999px;padding:7px 13px;font-size:13px;font-weight:700;cursor:pointer;color:var(--suave)}
+.chip.ativo{background:var(--rifle);border-color:var(--rifle);color:#fff}
+.lista-f{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.ficha-c{text-align:left;background:var(--papel);border:1px solid var(--linha);border-radius:14px;padding:14px;cursor:pointer;display:flex;flex-direction:column;gap:5px}
+.ficha-c .cat{font-size:10.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--cc)}
+.ficha-c h3{font-size:16.5px}
+.ficha-c p{margin:0;font-size:12.5px;color:var(--suave);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ficha-c .tam{font-size:12px;font-weight:700;margin-top:2px}
+.folha{position:fixed;inset:0;z-index:40;background:rgba(40,36,28,.45);display:none;align-items:flex-end;justify-content:center}
+.folha.aberta{display:flex}
+.folha-in{background:var(--marfim);width:100%;max-width:760px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+.folha-cab{position:relative;background:var(--cc);color:#fff;padding:18px 18px 16px;z-index:2}
+.folha-cab .cat{font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;opacity:.85}
+.folha-cab h2{font-size:23px;margin:4px 0}
+.folha-cab p{margin:0;font-size:13.5px;opacity:.92;line-height:1.4}
+.fechar{position:absolute;top:14px;right:14px;width:34px;height:34px;border-radius:50%;border:0;background:rgba(255,255,255,.22);color:#fff;font-size:17px;cursor:pointer}
+.folha-corpo{padding:16px 18px}
+.alerta{background:#F6E1DA;color:var(--alerta);border-radius:12px;padding:11px 13px;font-weight:700;font-size:14px;line-height:1.45;margin-bottom:14px}
+.tamanhos{display:flex;gap:6px;flex-wrap:wrap}
+.tamanhos span{background:var(--papel);border:1px solid var(--linha);border-radius:10px;padding:6px 11px;font-size:13px;font-weight:800}
+.tab-ing{width:100%;border-collapse:collapse;background:var(--papel);border:1px solid var(--linha);border-radius:12px;overflow:hidden;font-size:13.5px}
+.tab-ing th{background:#EFEADC;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--suave);padding:8px 6px;text-align:center}
+.tab-ing th:first-child,.tab-ing td:first-child{text-align:left;padding-left:12px}
+.tab-ing td{border-top:1px solid var(--linha);padding:9px 6px;text-align:center;font-weight:800}
+.tab-ing td:first-child{font-weight:600}
+.tab-ing td .obs{display:block;font-size:11.5px;color:var(--suave);font-weight:600}
+.tab-ing tr.sec td{background:#F4EFE3;font-size:11px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--ameixa-f)}
+.passos{list-style:none;margin:0;padding:0;counter-reset:p}
+.passos li{counter-increment:p;display:flex;gap:12px;padding:9px 0;border-bottom:1px dashed var(--linha);line-height:1.45}
+.passos li:last-child{border-bottom:0}
+.passos li::before{content:counter(p);flex:none;width:26px;height:26px;border-radius:50%;background:var(--cc);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px}
+.nota{background:var(--papel);border:1px solid var(--linha);border-radius:12px;padding:11px 13px;line-height:1.5;font-size:14px}
+.nutri{width:100%;border-collapse:collapse;font-size:12.5px}
+.nutri td,.nutri th{padding:5px 6px;border-bottom:1px solid var(--linha);text-align:right}
+.nutri td:first-child,.nutri th:first-child{text-align:left}
+details summary{cursor:pointer;font-weight:800;color:var(--ameixa-f);padding:6px 0}
+/* regras */
+.grupo-r{margin-bottom:18px}
+.grupo-r h2{font-size:20px;display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.regra{display:flex;gap:12px;background:var(--papel);border:1px solid var(--linha);border-radius:14px;padding:12px 14px;margin-bottom:8px}
+.regra .n{flex:none;font-family:var(--serif);font-size:20px;color:var(--ameixa);width:26px;text-align:center;line-height:1.2}
+.regra .t{font-weight:700;line-height:1.45}
+.regra .p{font-size:13px;color:var(--suave);margin-top:3px;line-height:1.4}
+/* agenda */
+.ev{display:flex;gap:12px}
+.ev .data{flex:none;width:54px;text-align:center;background:var(--rosa-c);border-radius:12px;padding:6px 0;color:var(--ameixa-f)}
+.ev .data b{display:block;font-family:var(--serif);font-size:22px;line-height:1}
+.ev .data span{font-size:11px;font-weight:800;text-transform:uppercase}
+.ev.minha .data{background:var(--ameixa);color:#fff}
+.ev h3{font-size:16px}
+/* sobre */
+.hero{background:var(--ameixa-f);color:var(--marfim);border-radius:18px;padding:22px 20px;margin-bottom:12px}
+.hero h1{font-size:28px;color:#fff}
+.hero p{margin:8px 0 0;line-height:1.5;opacity:.92}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.nums div{background:var(--papel);border:1px solid var(--linha);border-radius:14px;padding:12px 8px;text-align:center}
+.nums b{display:block;font-family:var(--serif);font-size:21px;color:var(--ameixa)}
+.nums span{font-size:11.5px;color:var(--suave);font-weight:700}
+.valores{display:flex;flex-wrap:wrap;gap:6px}
+.valores span{background:var(--papel);border:1px solid var(--linha);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:700}
+.manif p{font-family:var(--serif);font-size:17px;line-height:1.45;margin:0 0 10px}
+.assin{font-family:var(--serif);font-size:22px;color:var(--ameixa);text-align:center;margin:22px 0 4px}
+/* janela de entrada */
+.modal{position:fixed;inset:0;z-index:60;background:rgba(40,36,28,.55);display:none;align-items:center;justify-content:center;padding:16px}
+.modal.aberta{display:flex}
+.modal-in{background:var(--marfim);border-radius:18px;padding:22px 20px;width:100%;max-width:420px}
+.modal-in h2{font-size:22px;margin-bottom:4px}
+.campo{display:block;margin-top:14px;font-weight:700;font-size:13px}
+.campo select,.campo input{display:block;width:100%;margin-top:6px;padding:12px;border:1px solid var(--linha);border-radius:12px;background:#fff;font-size:16px}
+.toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--rifle);color:#fff;padding:10px 16px;border-radius:999px;font-size:13.5px;font-weight:700;z-index:70;display:none}
+</style>
+</head>
+<body>
+<header class="topo"><div class="topo-in">
+  <img src="../acaise-logo.png" alt="Açaí-se">
+  <div class="tit">Manual do Colaborador<small>Açaí-se · padrão da rede</small></div>
+  <button class="loja" id="btnLoja" onclick="abrirEntrada()">Escolher loja</button>
+</div></header>
+
+<main>
+  <section class="vista ativa" id="v-inicio"></section>
+  <section class="vista" id="v-checklist"></section>
+  <section class="vista" id="v-fichas"></section>
+  <section class="vista" id="v-regras"></section>
+  <section class="vista" id="v-agenda"></section>
+  <section class="vista" id="v-sobre"></section>
+</main>
+
+<nav class="nav"><div class="nav-in">
+  <button data-v="inicio" class="ativo" onclick="ir('inicio')"><span class="ic">🏠</span>Início<span class="bolinha" id="bolAvisos" hidden></span></button>
+  <button data-v="checklist" onclick="ir('checklist')"><span class="ic">✅</span>Checklist</button>
+  <button data-v="fichas" onclick="ir('fichas')"><span class="ic">📋</span>Fichas</button>
+  <button data-v="regras" onclick="ir('regras')"><span class="ic">📌</span>Regras</button>
+  <button data-v="agenda" onclick="ir('agenda')"><span class="ic">📅</span>Agenda</button>
+</div></nav>
+
+<div class="folha" id="folha" onclick="if(event.target===this)fecharFicha()"><div class="folha-in" id="folhaIn"></div></div>
+
+<div class="modal" id="entrada"><div class="modal-in">
+  <h2>Bem-vindo ao manual 💜</h2>
+  <div class="mini">Escolha a sua loja e diga o seu nome. Fica salvo neste celular.</div>
+  <label class="campo">Sua loja<select id="selLoja"></select></label>
+  <label class="campo">Seu nome<input id="inpNome" placeholder="Ex.: Ana" maxlength="40" autocomplete="given-name"></label>
+  <button class="btn" style="width:100%;margin-top:18px" onclick="salvarEntrada()">Entrar</button>
+</div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+const M = window.MANUAL;
+const CORES = { acai:'#6A4A72', smooth:'#8E4E74', wrap:'#7D7956', sand:'#8A6A3B', salad:'#4F6B3A', drink:'#3E6F7C' };
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const slug = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const hojeISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const hora = iso => { try { return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); } catch(e) { return ''; } };
+const S = { loja: localStorage.getItem('acaise_manual_loja') || '', nome: localStorage.getItem('acaise_manual_nome') || '', avisos: [], chk: {}, cat: 'all', q: '', agenda: null, agendaTodas: false, unsub: null };
+let _col = null;
+
+function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(() => el.style.display = 'none', 2200); }
+
+async function iniciarBanco() {
+  // Mesma configuração (pública) do Firebase da Central, lida em tempo de execução.
+  const html = await fetch('../index.html', { cache: 'no-store' }).then(r => r.text());
+  const cfg = { apiKey: (html.match(/apiKey:\s*"([^"]+)"/) || [])[1], authDomain: (html.match(/authDomain:\s*"([^"]+)"/) || [])[1], projectId: (html.match(/projectId:\s*"([^"]+)"/) || [])[1] };
+  if (!cfg.apiKey || !cfg.projectId) throw new Error('configuração não encontrada');
+  firebase.initializeApp(cfg);
+  _col = firebase.firestore().collection('acaise_manual');
+}
+
+// ── Entrada (loja + nome) ──
+function abrirEntrada() {
+  $('selLoja').innerHTML = '<option value="">Selecione…</option>' + Object.keys(M.lojas).map(l => `<option ${l === S.loja ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  $('inpNome').value = S.nome;
+  $('entrada').classList.add('aberta');
+}
+function salvarEntrada() {
+  const loja = $('selLoja').value, nome = $('inpNome').value.trim();
+  if (!loja) { alert('Escolha a sua loja.'); return; }
+  if (!nome) { alert('Digite o seu nome.'); return; }
+  const trocouLoja = loja !== S.loja;
+  S.loja = loja; S.nome = nome;
+  localStorage.setItem('acaise_manual_loja', loja); localStorage.setItem('acaise_manual_nome', nome);
+  $('entrada').classList.remove('aberta');
+  $('btnLoja').textContent = '📍 ' + loja;
+  if (trocouLoja) { escutarChecklist(); S.agenda = null; }
+  carregarAvisos(); renderTudo();
+}
+
+// ── Navegação ──
+function ir(v) {
+  document.querySelectorAll('.vista').forEach(s => s.classList.toggle('ativa', s.id === 'v-' + v));
+  document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('ativo', b.dataset.v === v));
+  if (v === 'agenda' && !S.agenda) carregarAgenda();
+  window.scrollTo(0, 0);
+}
+function renderTudo() { renderInicio(); renderChecklist(); renderFichas(); renderRegras(); renderAgenda(); renderSobre(); }
+
+// ── Avisos ──
+function chaveLeitura() { return slug(S.loja) + '__' + slug(S.nome); }
+async function carregarAvisos() {
+  if (!_col || !S.loja) return;
+  try {
+    const snap = await _col.where('kind', '==', 'aviso').get();
+    const hoje = hojeISO();
+    S.avisos = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+      .filter(a => a.ativo !== false && (!a.ate || a.ate >= hoje) && (!Array.isArray(a.lojas) || !a.lojas.length || a.lojas.includes(S.loja)))
+      .sort((a, b) => (b.fixado ? 1 : 0) - (a.fixado ? 1 : 0) || String(b.criadoEm).localeCompare(String(a.criadoEm)));
+  } catch(e) { S.avisos = []; console.warn(e); }
+  renderInicio();
+}
+function avisoLido(id) { return !!localStorage.getItem('acaise_manual_lido_' + id + '_' + chaveLeitura()); }
+async function marcarLido(id) {
+  if (!S.nome) { abrirEntrada(); return; }
+  try {
+    await _col.doc('leitura_' + id).set({ kind: 'leitura', aviso: id, quem: { [chaveLeitura()]: { loja: S.loja, nome: S.nome, em: new Date().toISOString() } } }, { merge: true });
+    localStorage.setItem('acaise_manual_lido_' + id + '_' + chaveLeitura(), '1');
+    toast('Obrigado! Leitura registrada.'); renderInicio();
+  } catch(e) { alert('Não consegui registrar agora. Verifique a internet e tente de novo.'); }
+}
+const TIPOS = { aviso: 'Aviso', novidade: 'Novidade', lote: 'Atenção: lote', produto: 'Produto', regra: 'Regra' };
+function htmlAviso(a) {
+  const lido = avisoLido(a.id);
+  return `<div class="cartao aviso ${esc(a.tipo || 'aviso')}">
+    <span class="tag">${a.fixado ? '📌 ' : ''}${esc(TIPOS[a.tipo] || 'Aviso')}</span>
+    <h3>${esc(a.titulo)}</h3>
+    <div class="txt">${esc(a.texto)}</div>
+    <div class="pe"><span class="mini">${esc(new Date(a.criadoEm).toLocaleDateString('pt-BR'))}</span>
+    ${lido ? '<span class="lido">✓ Lido</span>' : `<button class="btn" onclick="marcarLido('${esc(a.id)}')">Li e entendi</button>`}</div></div>`;
+}
+
+// ── Início ──
+function saudacao() { const h = new Date().getHours(); return h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'; }
+function progressoHoje() {
+  const ids = M.checklist.flatMap(s => s.itens.map(i => i.id));
+  const feitos = ids.filter(id => S.chk[id] && S.chk[id].feito).length;
+  return { feitos, total: ids.length, pct: ids.length ? Math.round(feitos / ids.length * 100) : 0 };
+}
+function renderInicio() {
+  const el = $('v-inicio');
+  if (!S.loja) { el.innerHTML = `<div class="ola"><h1>Olá! 👋</h1><p>Escolha a sua loja para começar.</p></div><button class="btn" onclick="abrirEntrada()">Escolher loja</button>`; return; }
+  const p = progressoHoje();
+  const naoLidos = S.avisos.filter(a => !avisoLido(a.id)).length;
+  const b = $('bolAvisos'); b.hidden = !naoLidos; b.textContent = naoLidos;
+  el.innerHTML = `<div class="ola"><h1>${saudacao()}, ${esc(S.nome || 'equipe')}!</h1><p>${esc(S.loja)} · ${new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' })}</p></div>
+    <div class="cartao" onclick="ir('checklist')" style="cursor:pointer">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><h2>Checklist de hoje</h2><b>${p.feitos}/${p.total}</b></div>
+      <div class="barra"><i style="width:${p.pct}%"></i></div>
+      <div class="mini" style="margin-top:8px">${p.pct === 100 ? 'Tudo feito hoje. Obrigado! 🎉' : 'Toque para marcar o que já foi feito.'}</div>
+    </div>
+    <div class="rotulo">Avisos e novidades</div>
+    ${S.avisos.length ? S.avisos.map(htmlAviso).join('') : '<div class="cartao vazio">Nenhum aviso novo. 😊</div>'}
+    <div class="rotulo">Atalhos</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <button class="cartao" style="text-align:left;cursor:pointer;margin:0" onclick="ir('fichas')"><div style="font-size:22px">📋</div><b>Fichas técnicas</b><div class="mini">Gramatura e montagem</div></button>
+      <button class="cartao" style="text-align:left;cursor:pointer;margin:0" onclick="ir('regras')"><div style="font-size:22px">📌</div><b>Regras da marca</b><div class="mini">O padrão da rede</div></button>
+      <button class="cartao" style="text-align:left;cursor:pointer;margin:0" onclick="ir('agenda')"><div style="font-size:22px">📅</div><b>Agenda</b><div class="mini">Eventos e ações</div></button>
+      <button class="cartao" style="text-align:left;cursor:pointer;margin:0" onclick="ir('sobre')"><div style="font-size:22px">💜</div><b>Sobre o Açaí-se</b><div class="mini">Nossa história</div></button>
+    </div>
+    <div class="assin">${esc(M.sobre.assinatura)}</div>`;
+}
+
+// ── Checklist ──
+function escutarChecklist() {
+  if (S.unsub) { S.unsub(); S.unsub = null; }
+  S.chk = {};
+  if (!_col || !S.loja) return;
+  S.chkData = hojeISO();
+  S.unsub = _col.doc('chk_' + slug(S.loja) + '_' + S.chkData).onSnapshot(d => {
+    S.chk = (d.exists && d.data().itens) || {};
+    renderChecklist(); renderInicio();
+  }, e => console.warn(e));
+}
+async function marcarItem(id) {
+  if (!S.nome || !S.loja) { abrirEntrada(); return; }
+  if (S.chkData !== hojeISO()) escutarChecklist();
+  const atual = S.chk[id] && S.chk[id].feito;
+  const def = M.checklist.flatMap(s => s.itens).find(i => i.id === id);
+  const reg = { feito: !atual, por: S.nome, em: new Date().toISOString() };
+  if (!atual && def && def.campo) {
+    const v = $('campo_' + id) ? $('campo_' + id).value.trim() : '';
+    if (!v) { alert('Preencha: ' + def.campo); const c = $('campo_' + id); if (c) c.focus(); return; }
+    reg.valor = v;
+  }
+  S.chk[id] = reg; renderChecklist();
+  try {
+    await _col.doc('chk_' + slug(S.loja) + '_' + S.chkData).set({ kind: 'checklist', loja: S.loja, data: S.chkData, atualizadoEm: reg.em, itens: { [id]: reg } }, { merge: true });
+  } catch(e) { alert('Não consegui salvar. Verifique a internet.'); }
+}
+function renderChecklist() {
+  const el = $('v-checklist');
+  if (!S.loja) { el.innerHTML = '<div class="vazio">Escolha a sua loja primeiro.</div>'; return; }
+  const p = progressoHoje();
+  el.innerHTML = `<div class="ola"><h1>Checklist do dia</h1><p>${esc(S.loja)} · ${new Date().toLocaleDateString('pt-BR')} · ${p.feitos} de ${p.total}</p></div>
+    <div class="barra" style="margin-bottom:18px"><i style="width:${p.pct}%"></i></div>
+    ${M.checklist.map(s => {
+      const f = s.itens.filter(i => S.chk[i.id] && S.chk[i.id].feito).length;
+      return `<div class="secao-chk"><div class="cab"><span style="font-size:22px">${s.icone}</span><div><h2>${esc(s.nome)}</h2><div class="mini">${esc(s.dica)}</div></div><span class="cont">${f}/${s.itens.length}</span></div>
+      ${s.itens.map(i => { const r = S.chk[i.id] || {}; return `<div class="item ${r.feito ? 'feito' : ''}" onclick="if(event.target.tagName!=='INPUT')marcarItem('${i.id}')">
+        <div class="cx">${r.feito ? '✓' : ''}</div><div style="flex:1"><div class="t">${esc(i.t)}</div>
+        ${r.feito ? `<div class="quem">${esc(r.por)} · ${hora(r.em)}${r.valor ? ' · ' + esc(r.valor) + (i.campo && /°C/.test(i.campo) ? ' °C' : '') : ''}</div>` : (i.campo ? `<input id="campo_${i.id}" inputmode="decimal" placeholder="${esc(i.campo)}">` : '')}
+        </div></div>`; }).join('')}</div>`;
+    }).join('')}
+    <div class="mini" style="text-align:center">Marcou errado? Toque de novo para desmarcar. A franqueadora acompanha o checklist de todas as lojas.</div>`;
+}
+
+// ── Fichas ──
+function renderFichas() {
+  const el = $('v-fichas'); const F = M.fichas;
+  if (!el.dataset.ok) {
+    el.dataset.ok = 1;
+    el.innerHTML = `<div class="ola"><h1>Fichas técnicas</h1><p>Na dúvida, a ficha manda. Sempre na balança.</p></div>
+      <input class="busca" id="buscaF" placeholder="🔎 Buscar produto ou ingrediente…" oninput="S.q=this.value;listaFichas()">
+      <div class="chips" id="chipsF"></div><div class="lista-f" id="listaF"></div>`;
+    $('chipsF').innerHTML = [['all', 'Todos']].concat(Object.entries(F.cats).sort((a, b) => ['acai','smooth','wrap','sand','salad','drink'].indexOf(a[0]) - ['acai','smooth','wrap','sand','salad','drink'].indexOf(b[0])).map(([k, c]) => [k, c.name]))
+      .map(([k, n]) => `<button class="chip ${k === S.cat ? 'ativo' : ''}" data-k="${k}" onclick="S.cat='${k}';document.querySelectorAll('#chipsF .chip').forEach(c=>c.classList.toggle('ativo',c.dataset.k===S.cat));listaFichas()">${esc(n)}</button>`).join('');
+  }
+  listaFichas();
+}
+function listaFichas() {
+  const F = M.fichas, q = slug(S.q);
+  const it = F.products.map((p, i) => [p, i]).filter(([p]) => (S.cat === 'all' || p.cat === S.cat) && (!q || slug(p.name + ' ' + p.desc + ' ' + (p.ing || []).map(x => x.n || '').join(' ')).includes(q)));
+  $('listaF').innerHTML = it.length ? it.map(([p, i]) => `<button class="ficha-c" style="--cc:${CORES[p.cat]}" onclick="abrirFicha(${i})">
+    <span class="cat">${esc(F.cats[p.cat].name)}</span><h3>${esc(p.name)}</h3><p>${esc(p.desc)}</p><span class="tam">${p.sizes.map(s => esc(s.l)).join(' · ')}</span></button>`).join('')
+    : '<div class="vazio" style="grid-column:1/-1">Nenhum produto encontrado.</div>';
+}
+function abrirFicha(i) {
+  const p = M.fichas.products[i], cor = CORES[p.cat], tams = p.sizes.map(s => s.l), multi = tams.length > 1;
+  const val = (x, u) => (x === '' || x == null || x === '-') ? '—' : esc(x) + (u ? ' ' + esc(u) : '');
+  const linhas = (p.ing || []).map(g => g.sec ? `<tr class="sec"><td colspan="${multi ? tams.length + 1 : 2}">${esc(g.sec)}</td></tr>`
+    : `<tr><td>${esc(g.n)}${g.obs ? `<span class="obs">${esc(g.obs)}</span>` : ''}</td>${(multi ? tams.map((_, k) => (g.v || [])[k]) : [(g.v || [])[0]]).map(x => `<td>${val(x, g.u)}</td>`).join('')}</tr>`).join('');
+  const n = p.nutrition;
+  $('folhaIn').innerHTML = `<div class="folha-cab" style="--cc:${cor};background:${cor}"><button class="fechar" onclick="fecharFicha()" aria-label="Fechar">✕</button>
+    <div class="cat">${esc(M.fichas.cats[p.cat].name)}</div><h2>${esc(p.name)}</h2><p>${esc(p.desc)}</p></div>
+    <div class="folha-corpo" style="--cc:${cor}">
+      ${p.alert ? `<div class="alerta">${esc(p.alert)}</div>` : ''}
+      <div class="rotulo">Tamanhos</div><div class="tamanhos">${p.sizes.map(s => `<span>${esc(s.l)}${s.price ? ' · ' + esc(s.price) : ''}</span>`).join('')}</div>
+      <div class="rotulo">Ingredientes e gramatura</div>
+      <table class="tab-ing"><thead><tr><th>Ingrediente</th>${multi ? tams.map(t => `<th>${esc(t)}</th>`).join('') : '<th>Qtd.</th>'}</tr></thead><tbody>${linhas}</tbody></table>
+      ${p.prep && p.prep.length ? `<div class="rotulo">Como montar</div><ol class="passos">${p.prep.map(s => `<li><span>${esc(s)}</span></li>`).join('')}</ol>` : ''}
+      ${p.pack ? `<div class="rotulo">Embalagem</div><div class="nota">${esc(p.pack)}</div>` : ''}
+      ${p.obs ? `<div class="rotulo">Atenção</div><div class="nota">${esc(p.obs)}</div>` : ''}
+      ${n ? `<div class="rotulo">Informação nutricional</div><details><summary>Ver tabela (${esc(n.portionLabel)})</summary>
+        <table class="nutri"><tr><th></th><th>100 g</th><th>Porção</th><th>%VD</th></tr>${n.rows.map(r => `<tr><td>${esc(r.label)}</td><td>${esc(r.p100)} ${esc(r.unit)}</td><td>${esc(r.port)} ${esc(r.unit)}</td><td>${r.vd == null ? '' : esc(r.vd) + '%'}</td></tr>`).join('')}</table>
+        <p class="mini">${esc(n.note || '')}</p></details>` : ''}
+    </div>`;
+  $('folha').classList.add('aberta'); $('folhaIn').scrollTop = 0;
+}
+function fecharFicha() { $('folha').classList.remove('aberta'); }
+
+// ── Regras ──
+function renderRegras() {
+  let n = 0;
+  $('v-regras').innerHTML = `<div class="ola"><h1>Regras da marca</h1><p>Um só jeito de fazer, em todas as lojas da rede.</p></div>
+    ${M.regras.map(g => `<div class="grupo-r"><h2><span>${g.icone}</span>${esc(g.nome)}</h2>
+      ${g.regras.map(r => `<div class="regra"><div class="n">${++n}</div><div><div class="t">${esc(r.t)}</div>${r.p ? `<div class="p">${esc(r.p)}</div>` : ''}</div></div>`).join('')}</div>`).join('')}`;
+}
+
+// ── Agenda (mesma tabela da agenda da rede, só leitura) ──
+async function carregarAgenda() {
+  $('v-agenda').innerHTML = '<div class="vazio">Carregando agenda…</div>';
+  try {
+    const js = await fetch('../agenda/config.js', { cache: 'no-store' }).then(r => r.text());
+    const url = (js.match(/url:\s*"([^"]+)"/) || [])[1], key = (js.match(/anonKey:\s*"([^"]+)"/) || [])[1];
+    const hoje = hojeISO();
+    const r = await fetch(`${url}/rest/v1/agenda_eventos?select=titulo,tipo_acao,loja,data_inicio,data_fim,horario_inicio,observacoes,material_necessario&or=(data_inicio.gte.${hoje},data_fim.gte.${hoje})&order=data_inicio&limit=40`, { headers: { apikey: key, Authorization: 'Bearer ' + key } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    S.agenda = await r.json();
+  } catch(e) { S.agenda = []; S.agendaErro = true; }
+  renderAgenda();
+}
+function renderAgenda() {
+  const el = $('v-agenda'); if (!S.agenda) return;
+  const minhaAg = M.lojas[S.loja] || '';
+  const ehMinha = e => e.loja === minhaAg || /rede/i.test(e.loja || '');
+  const L = S.agenda.filter(e => S.agendaTodas || ehMinha(e));
+  const mes = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+  el.innerHTML = `<div class="ola"><h1>Agenda</h1><p>Eventos e ações ${S.agendaTodas ? 'de toda a rede' : 'da sua loja e da rede'}.</p></div>
+    <div class="chips"><button class="chip ${!S.agendaTodas ? 'ativo' : ''}" onclick="S.agendaTodas=false;renderAgenda()">Minha loja</button><button class="chip ${S.agendaTodas ? 'ativo' : ''}" onclick="S.agendaTodas=true;renderAgenda()">Toda a rede</button></div>
+    ${S.agendaErro ? '<div class="cartao vazio">Não consegui abrir a agenda agora.</div>' : L.length ? L.map(e => { const d = new Date(e.data_inicio + 'T12:00'); return `<div class="cartao ev ${ehMinha(e) ? 'minha' : ''}">
+      <div class="data"><b>${d.getDate()}</b><span>${mes[d.getMonth()]}</span></div>
+      <div style="flex:1;min-width:0"><h3>${esc(e.titulo)}</h3><div class="mini">${esc(e.loja || '')}${e.tipo_acao ? ' · ' + esc(e.tipo_acao) : ''}${e.horario_inicio ? ' · ' + esc(String(e.horario_inicio).slice(0, 5)) : ''}${e.data_fim && e.data_fim !== e.data_inicio ? ' · até ' + esc(new Date(e.data_fim + 'T12:00').toLocaleDateString('pt-BR')) : ''}</div>
+      ${e.observacoes ? `<div style="margin-top:6px;font-size:13.5px;line-height:1.45">${esc(e.observacoes)}</div>` : ''}
+      ${e.material_necessario ? `<div class="mini" style="margin-top:4px">🧺 ${esc(e.material_necessario)}</div>` : ''}</div></div>`; }).join('') : '<div class="cartao vazio">Nenhum evento marcado. 📭</div>'}`;
+}
+
+// ── Sobre ──
+function renderSobre() {
+  const s = M.sobre;
+  $('v-sobre').innerHTML = `<div class="hero"><h1>${esc(s.titulo)}</h1><p>${esc(s.intro)}</p></div>
+    <div class="nums">${s.numeros.map(([a, b]) => `<div><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('')}</div>
+    <div class="cartao"><h2>Nossa história</h2><p style="line-height:1.55;margin:0">${esc(s.historia)}</p></div>
+    <div class="cartao manif"><div class="rotulo" style="margin-top:0">Manifesto</div>${s.manifesto.map(t => `<p>${esc(t)}</p>`).join('')}</div>
+    <div class="rotulo">Nossos valores</div><div class="valores">${s.valores.map(v => `<span>${esc(v)}</span>`).join('')}</div>
+    <div class="cartao" style="margin-top:14px;background:var(--rosa-c);border-color:var(--rosa)"><h2>O seu papel</h2><p style="margin:0;line-height:1.55">${esc(s.papel)}</p></div>
+    <div class="assin">${esc(s.assinatura)}</div>
+    <p style="text-align:center"><a href="${esc(s.site)}" target="_blank" rel="noopener" style="color:var(--ameixa)">acaise.com.br</a></p>
+    <p style="text-align:center"><button class="btn linha" onclick="ir('inicio')">← Voltar</button></p>`;
+}
+
+// ── Início da página ──
+(async function () {
+  if (S.loja) $('btnLoja').textContent = '📍 ' + S.loja;
+  renderTudo();
+  if (!S.loja || !S.nome) abrirEntrada();
+  try { await iniciarBanco(); escutarChecklist(); carregarAvisos(); }
+  catch(e) { toast('Sem conexão com o banco: checklist e avisos indisponíveis.'); console.warn(e); }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (S.chkData && S.chkData !== hojeISO()) escutarChecklist(); carregarAvisos(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharFicha(); });
+})();
+</script>
+</body>
+</html>

@@ -399,6 +399,7 @@
       <button class="tab-btn" id="tabBtnMargens" onclick="switchAdminTab('margens')">💹 Margem do Galpão</button>
       <button class="tab-btn" id="tabBtnSupervisoes" onclick="switchAdminTab('supervisoes')">🔍 Supervisões</button>
       <button class="tab-btn" id="tabBtnAgenda" onclick="switchAdminTab('agenda')">📅 Agenda</button>
+      <button class="tab-btn" id="tabBtnManual" onclick="switchAdminTab('manual')">📘 Manual do Colaborador</button>
       <button class="tab-btn" id="tabBtnMesas" onclick="switchAdminTab('mesas')">🍽️ Pedidos na Mesa</button>
     </div>
     </nav>
@@ -927,6 +928,10 @@
       <div id="agendaPainelAdmin"></div>
     </div>
 
+    <div id="tabManual" class="hidden">
+      <div id="manualPainel"></div>
+    </div>
+
     <!-- ABA: PEDIDOS NA MESA (acompanha as lojas com QR Code nas mesas) -->
     <div id="tabMesas" class="hidden">
       <div id="mesasPainelAdmin"></div>
@@ -1062,7 +1067,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.16-4";
+const APP_VERSION = "2026.12.16-5";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -3648,7 +3653,7 @@ function atualizarAlertaMenu() {
 }
 
 function switchAdminTab(tab) {
-  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Supervisoes','Agenda','Mesas','EstoqueLojas'].forEach(t => {
+  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Supervisoes','Agenda','Mesas','EstoqueLojas','Manual'].forEach(t => {
     const el = document.getElementById('tab'+t);
     const btn = document.getElementById('tabBtn'+t);
     if(el) el.classList.toggle('hidden', tab !== t.toLowerCase());
@@ -3671,7 +3676,143 @@ function switchAdminTab(tab) {
   if (tab === 'supervisoes') { iniciarSupervisoes(); }
   if (tab === 'agenda') { agendaIniciar('agendaPainelAdmin'); }
   if (tab === 'estoquelojas') { iniciarEstoqueLojas(); }
+  if (tab === 'manual') { iniciarManual(); }
   if (tab === 'mesas') { mesasIniciar('mesasPainelAdmin', MESA_LOJAS[0]); } else if (currentRole === 'admin') { mesasParar(); }
+}
+
+// ─── MANUAL DO COLABORADOR (dez/2026) ───────────────────────────────────────
+// Página pública manual/ (sem senha): avisos, checklist do dia, fichas, regras,
+// agenda e "sobre". Conteúdo fixo em manual/conteudo.js (também lido aqui).
+// Banco: coleção SEPARADA 'acaise_manual':
+//   aviso_<ts>     {kind:'aviso', titulo, texto, tipo, lojas[], ate, fixado, ativo, criadoEm, por}
+//   leitura_<id>   {kind:'leitura', aviso, quem:{<loja>__<nome>: {loja, nome, em}}}
+//   chk_<loja>_<AAAA-MM-DD> {kind:'checklist', loja, data, itens:{id:{feito, por, em, valor}}}
+// Tudo que vem dessa coleção é gravado por página aberta: sempre escHtml.
+const _colManual = _db.collection('acaise_manual');
+const MANUAL_URL = 'https://falecomacaiase.github.io/acaise-central/manual/';
+const _man = { avisos: [], leituras: {}, data: null, chks: {}, semana: {}, aberto: null };
+const MAN_TIPOS = { aviso: '📢 Aviso', novidade: '✨ Novidade', lote: '⚠️ Atenção: lote', produto: '🍇 Produto', regra: '📌 Regra' };
+
+function _manSlug(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+function _manHoje(off = 0) { const d = new Date(); d.setDate(d.getDate() + off); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function carregarConteudoManual() {
+  if (window.MANUAL && window.MANUAL.checklist) return Promise.resolve(window.MANUAL);
+  return new Promise((ok, erro) => { const s = document.createElement('script'); s.src = 'manual/conteudo.js?v=' + APP_VERSION; s.onload = () => ok(window.MANUAL); s.onerror = () => erro(new Error('manual/conteudo.js não carregou')); document.head.appendChild(s); });
+}
+
+async function iniciarManual() {
+  const el = document.getElementById('manualPainel');
+  if (!el) return;
+  el.innerHTML = '<p class="small">Carregando…</p>';
+  try { await carregarConteudoManual(); } catch(e) { el.innerHTML = '<p style="color:#C62828">' + escHtml(e.message) + '</p>'; return; }
+  if (!_man.data) _man.data = _manHoje();
+  await Promise.all([carregarAvisosManual(), carregarChecklistsManual()]);
+  renderManual();
+}
+async function carregarAvisosManual() {
+  try {
+    const [a, l] = await Promise.all([_colManual.where('kind', '==', 'aviso').get(), _colManual.where('kind', '==', 'leitura').get()]);
+    _man.avisos = a.docs.map(d => ({ id: d.id, ...d.data() })).sort((x, y) => String(y.criadoEm).localeCompare(String(x.criadoEm)));
+    _man.leituras = {}; l.docs.forEach(d => { const v = d.data(); _man.leituras[v.aviso] = v.quem || {}; });
+  } catch(e) { console.warn(e); }
+}
+async function carregarChecklistsManual() {
+  try {
+    const desde = _manHoje(-6) < _man.data ? _manHoje(-6) : _man.data;
+    const s = await _colManual.where('data', '>=', desde).get();
+    _man.chks = {}; _man.semana = {};
+    s.docs.forEach(d => { const v = d.data(); if (v.kind !== 'checklist') return; (_man.semana[v.loja] = _man.semana[v.loja] || {})[v.data] = v.itens || {}; if (v.data === _man.data) _man.chks[v.loja] = v.itens || {}; });
+  } catch(e) { console.warn(e); }
+}
+function _manPct(itens) {
+  const ids = MANUAL.checklist.flatMap(s => s.itens.map(i => i.id));
+  const f = ids.filter(id => itens && itens[id] && itens[id].feito).length;
+  return { f, t: ids.length, pct: Math.round(f / ids.length * 100) };
+}
+function _manCor(p) { return p >= 90 ? '#2E7D32' : p >= 50 ? '#E65100' : p > 0 ? '#C62828' : '#9E9E9E'; }
+
+function renderManual() {
+  const el = document.getElementById('manualPainel');
+  const lojas = Object.keys(MANUAL.lojas);
+  const dias = Array.from({ length: 7 }, (_, i) => _manHoje(i - 6));
+  const linhasChk = lojas.map(l => {
+    const it = _man.chks[l] || {}; const p = _manPct(it);
+    const secs = MANUAL.checklist.map(s => { const f = s.itens.filter(i => it[i.id] && it[i.id].feito).length; return `<td style="text-align:center">${f}/${s.itens.length}</td>`; }).join('');
+    const temp = Object.values(it).map(r => r.valor).filter(Boolean).join(' · ');
+    const ult = Object.values(it).filter(r => r.feito).sort((a, b) => String(b.em).localeCompare(String(a.em)))[0];
+    const semana = dias.map(d => { const pp = _manPct((_man.semana[l] || {})[d]); return `<span title="${d.split('-').reverse().join('/')}: ${pp.pct}%" style="display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:2px;background:${pp.f ? _manCor(pp.pct) : '#E0E0E0'}"></span>`; }).join('');
+    return `<tr style="cursor:pointer" onclick="_man.aberto=_man.aberto==='${escHtml(l)}'?null:'${escHtml(l)}';renderManual()"><td><strong>${escHtml(l)}</strong></td>
+      <td><div style="display:flex;align-items:center;gap:6px"><div style="flex:1;min-width:60px;height:8px;background:#eee;border-radius:4px;overflow:hidden"><div style="width:${p.pct}%;height:100%;background:${_manCor(p.pct)}"></div></div><strong style="color:${_manCor(p.pct)}">${p.pct}%</strong></div></td>
+      ${secs}<td class="small">${escHtml(temp)}</td><td class="small">${ult ? escHtml(ult.por) + ' · ' + new Date(ult.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—'}</td><td style="white-space:nowrap">${semana}</td></tr>
+      ${_man.aberto === l ? `<tr><td colspan="${6 + MANUAL.checklist.length}" style="background:#FAFAFA">${MANUAL.checklist.map(s => `<div style="margin:4px 0 8px"><strong>${s.icone} ${escHtml(s.nome)}</strong>${s.itens.map(i => { const r = it[i.id]; return `<div class="small" style="padding:2px 0 2px 10px">${r && r.feito ? '✅' : '⬜'} ${escHtml(i.t)}${r && r.feito ? ` <span style="color:#777">— ${escHtml(r.por)} às ${new Date(r.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${r.valor ? ' · ' + escHtml(r.valor) : ''}</span>` : ''}</div>`; }).join('')}</div>`).join('')}</td></tr>` : ''}`;
+  }).join('');
+
+  const avisos = _man.avisos.map(a => {
+    const quem = Object.values(_man.leituras[a.id] || {});
+    const alvo = Array.isArray(a.lojas) && a.lojas.length ? a.lojas : lojas;
+    const lojasLeram = [...new Set(quem.map(q => q.loja))];
+    const faltam = alvo.filter(l => !lojasLeram.includes(l));
+    const ativo = a.ativo !== false && (!a.ate || a.ate >= _manHoje());
+    return `<div style="border:1px solid #E0E0E0;border-left:4px solid ${a.tipo === 'lote' ? '#C62828' : '#6A4A72'};border-radius:8px;padding:10px 12px;margin-bottom:8px;${ativo ? '' : 'opacity:.55'}">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><span class="small">${MAN_TIPOS[a.tipo] || '📢 Aviso'}${a.fixado ? ' · 📌 fixado' : ''} · ${new Date(a.criadoEm).toLocaleDateString('pt-BR')}${a.ate ? ' · até ' + a.ate.split('-').reverse().join('/') : ''} · ${Array.isArray(a.lojas) && a.lojas.length ? escHtml(a.lojas.join(', ')) : 'toda a rede'}${ativo ? '' : ' · <strong>encerrado</strong>'}</span>
+        <div style="font-weight:700;font-size:15px;margin-top:2px">${escHtml(a.titulo)}</div></div>
+        <div style="white-space:nowrap">${ativo ? `<button class="btn btn-secondary btn-xs" onclick="encerrarAvisoManual('${escHtml(a.id)}')">Encerrar</button>` : ''} <button class="btn btn-secondary btn-xs" onclick="excluirAvisoManual('${escHtml(a.id)}')">🗑️</button></div></div>
+      <div style="white-space:pre-wrap;margin:6px 0;font-size:13.5px">${escHtml(a.texto)}</div>
+      <div class="small">👀 Leram: <strong>${lojasLeram.length}/${alvo.length} lojas</strong>${quem.length ? ' — ' + quem.sort((x, y) => String(x.em).localeCompare(String(y.em))).map(q => `${escHtml(q.nome)} (${escHtml(q.loja)})`).join(', ') : ''}${faltam.length && ativo ? `<br><span style="color:#C62828">Faltam: ${escHtml(faltam.join(', '))}</span>` : ''}</div></div>`;
+  }).join('');
+
+  el.innerHTML = `
+    <div style="background:#F5F1E8;border:1px solid #E4DDCD;border-radius:10px;padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div style="flex:1;min-width:220px"><strong>Link do manual (para as equipes, sem senha):</strong><br><span class="small" style="word-break:break-all">${MANUAL_URL}</span></div>
+      <button class="btn btn-secondary btn-xs" onclick="navigator.clipboard.writeText('${MANUAL_URL}').then(()=>alert('Link copiado.'))">📋 Copiar link</button>
+      <a class="btn btn-xs" href="${MANUAL_URL}" target="_blank" rel="noopener">Abrir manual ↗</a>
+      <button class="btn btn-secondary btn-xs" onclick="iniciarManual()">🔄 Atualizar</button>
+    </div>
+    <h3 style="margin-top:0">✅ Checklist das lojas</h3>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><label class="small" style="display:inline-flex;align-items:center;font-weight:600;margin:2px 12px 2px 0;">Dia: <input type="date" value="${_man.data}" max="${_manHoje()}" onchange="_man.data=this.value;carregarChecklistsManual().then(renderManual)"></label>
+      <span class="small">Clique na loja para ver item por item. Quadradinhos = últimos 7 dias.</span></div>
+    <div style="overflow-x:auto"><table style="font-size:13px"><thead><tr><th>Loja</th><th>Concluído</th>${MANUAL.checklist.map(s => `<th>${s.icone} ${escHtml(s.nome)}</th>`).join('')}<th>Temperatura</th><th>Última marcação</th><th>7 dias</th></tr></thead><tbody>${linhasChk}</tbody></table></div>
+
+    <h3>📢 Publicar aviso no manual</h3>
+    <div style="border:1px solid #E0E0E0;border-radius:8px;padding:12px;background:#FAFAFA">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <select id="manTipo">${Object.entries(MAN_TIPOS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+        <input id="manTitulo" placeholder="Título (ex.: Lote do creme de ninho)" style="flex:1;min-width:220px" maxlength="90">
+      </div>
+      <textarea id="manTexto" rows="4" placeholder="Mensagem para as equipes" style="width:100%;margin-top:8px" maxlength="1500"></textarea>
+      <div class="small" style="margin-top:6px"><strong>Para quem:</strong> <label><input type="checkbox" style="width:auto;margin:0 5px 0 0;display:inline-block" id="manTodas" checked onchange="document.getElementById('manLojas').style.display=this.checked?'none':'block'"> Toda a rede</label></div>
+      <div id="manLojas" style="display:none;margin-top:4px">${lojas.map(l => `<label class="small" style="display:inline-flex;align-items:center;font-weight:600;margin:2px 12px 2px 0;"><input type="checkbox" style="width:auto;margin:0 5px 0 0;display:inline-block" class="manLoja" value="${escHtml(l)}"> ${escHtml(l)}</label>`).join('')}</div>
+      <div style="display:flex;gap:12px;align-items:center;margin-top:8px;flex-wrap:wrap">
+        <label class="small" style="display:inline-flex;align-items:center;font-weight:600;margin:2px 12px 2px 0;">Mostrar até: <input type="date" id="manAte" min="${_manHoje()}"></label>
+        <label class="small" style="display:inline-flex;align-items:center;font-weight:600;margin:2px 12px 2px 0;"><input type="checkbox" style="width:auto;margin:0 5px 0 0;display:inline-block" id="manFixado"> 📌 Fixar no topo</label>
+        <button class="btn" onclick="publicarAvisoManual()">Publicar</button>
+      </div>
+    </div>
+    <h3>Avisos publicados</h3>
+    ${avisos || '<p class="small">Nenhum aviso ainda.</p>'}`;
+}
+
+async function publicarAvisoManual() {
+  const titulo = document.getElementById('manTitulo').value.trim(), texto = document.getElementById('manTexto').value.trim();
+  if (!titulo || !texto) { alert('Preencha título e mensagem.'); return; }
+  const todas = document.getElementById('manTodas').checked;
+  const lojas = todas ? [] : [...document.querySelectorAll('.manLoja:checked')].map(c => c.value);
+  if (!todas && !lojas.length) { alert('Escolha pelo menos uma loja.'); return; }
+  const dados = { kind: 'aviso', titulo, texto, tipo: document.getElementById('manTipo').value, lojas, ate: document.getElementById('manAte').value || '', fixado: document.getElementById('manFixado').checked, ativo: true, criadoEm: new Date().toISOString(), por: _funcaoAdmin === 'socio' ? 'Sócio' : 'Franqueadora' };
+  if (!confirm(`Publicar para ${todas ? 'TODA a rede' : lojas.join(', ')}?\n\n${titulo}\n\n${texto}`)) return;
+  try {
+    await _colManual.doc('aviso_' + Date.now()).set(dados);
+    try { registrarLog('manual_aviso', `📢 Aviso no manual: ${titulo} (${todas ? 'toda a rede' : lojas.join(', ')})`, 'Franqueadora'); } catch(e) {}
+    await carregarAvisosManual(); renderManual();
+  } catch(e) { alert('Erro ao publicar: ' + e.message); }
+}
+async function encerrarAvisoManual(id) {
+  if (!confirm('Encerrar este aviso? Ele some do manual das lojas (continua aqui no histórico).')) return;
+  try { await _colManual.doc(id).update({ ativo: false, encerradoEm: new Date().toISOString() }); await carregarAvisosManual(); renderManual(); } catch(e) { alert('Erro: ' + e.message); }
+}
+async function excluirAvisoManual(id) {
+  if (!confirm('Excluir este aviso de vez, com o registro de quem leu?')) return;
+  try { await _colManual.doc(id).delete(); await _colManual.doc('leitura_' + id).delete(); await carregarAvisosManual(); renderManual(); } catch(e) { alert('Erro: ' + e.message); }
 }
 
 // ─── CONTAGEM DE ESTOQUE DA LOJA (dez/2026) ─────────────────────────────────
