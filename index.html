@@ -1062,7 +1062,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.16-3";
+const APP_VERSION = "2026.12.16-4";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -2184,6 +2184,41 @@ const SUPERV_GRUPOS_V2 = [
   ['financeiro', 'Financeiro e Controle'], ['produto', 'Produto e Qualidade'], ['marca', 'Marca e Cultura']
 ];
 let _supervCfg = null;
+
+// ── Recado da franqueadora para as lojas ─────────────────────────────────────
+// Aparece UMA vez por aparelho/loja ao abrir a tela de pedidos (até "Entendi").
+// Para um recado novo: trocar o id e o texto. Para desligar: ativo = false.
+const AVISO_LOJA = { id: '2026-12-16-ajustes', ativo: true, ate: '2026-12-31' };
+function htmlAvisoLoja(loja) {
+  const temAvaliacao = !!SUPERV_MAPA[loja];
+  const bloco = (ic, tit, txt) => `<div style="display:flex;gap:12px;align-items:flex-start;margin-top:14px"><div style="font-size:24px;line-height:1">${ic}</div><div><div style="font-weight:700;color:#5B2D8E;font-size:15px">${tit}</div><div style="font-size:14px;color:#444;margin-top:3px;line-height:1.45">${txt}</div></div></div>`;
+  return `<div style="font-size:19px;font-weight:700;color:#5B2D8E">💜 Recado da Franqueadora</div>
+    <div style="font-size:14px;color:#555;margin-top:6px">Olá, equipe <strong>${escHtml(loja)}</strong>! Alguns recados rápidos antes do seu pedido:</div>
+    ${bloco('🥩', 'Ajuste em algumas proteínas', 'O custo de algumas proteínas subiu bastante nos nossos fornecedores. Para manter a qualidade e o padrão que vocês conhecem, fizemos ajustes pontuais em alguns itens, como <strong>Filé Mignon, Carne Desfiada e Camarão</strong>. Os demais itens seguem normalmente.')}
+    ${bloco('⏰', 'Fique de olho no horário do pedido', 'Para a mercadoria chegar no dia certo, faça o pedido <strong>até as 18h do dia anterior à entrega</strong>. Pedidos depois desse horário ficam em análise e podem seguir só na próxima entrega. Assim ninguém fica sem mercadoria. 😉')}
+    ${temAvaliacao ? bloco('⭐', 'Acompanhe a supervisão da sua loja', 'Na aba <strong>“⭐ Minha Avaliação”</strong> você vê todas as supervisões feitas na unidade, a nota e as pendências que ainda precisam ser resolvidas.') : ''}
+    <div style="font-size:14px;color:#555;margin-top:16px">Qualquer dúvida, é só falar com a gente. Bons pedidos! 💜</div>`;
+}
+function mostrarAvisoLoja() {
+  if (!AVISO_LOJA.ativo || currentRole !== 'loja' || !currentUser) return;
+  if (UNIDADES_CLIENTES.includes(currentUser) || isUnidadeInterna(currentUser) || currentUser === 'EVENTOS') return;
+  if (AVISO_LOJA.ate && new Date() > new Date(AVISO_LOJA.ate + 'T23:59:59')) return;
+  const chave = 'acaise_aviso_' + AVISO_LOJA.id + '_' + currentUser;
+  try { if (localStorage.getItem(chave)) return; } catch(e) {}
+  if (document.getElementById('avisoLojaModal')) return;
+  const m = document.createElement('div');
+  m.id = 'avisoLojaModal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(40,20,70,.55);z-index:6000;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:460px;width:100%;max-height:92vh;overflow:auto;padding:22px 22px 18px;box-shadow:0 10px 34px rgba(0,0,0,.3);border-top:6px solid #5B2D8E">
+    ${htmlAvisoLoja(currentUser)}
+    <button class="btn" style="width:100%;margin-top:18px;font-size:16px;padding:12px" onclick="fecharAvisoLoja()">Entendi 👍</button></div>`;
+  document.body.appendChild(m);
+}
+function fecharAvisoLoja() {
+  try { localStorage.setItem('acaise_aviso_' + AVISO_LOJA.id + '_' + currentUser, new Date().toISOString()); } catch(e) {}
+  const m = document.getElementById('avisoLojaModal'); if (m) m.remove();
+  try { registrarLog('aviso_lido', `💜 ${currentUser} leu o recado ${AVISO_LOJA.id}`, currentUser, currentUser); } catch(e) {}
+}
 
 function mostrarAbaAvaliacaoSeTiver() {
   const b = document.getElementById('tabBtnAvaliacao');
@@ -7287,6 +7322,7 @@ async function doLogin() {
       renderPrazoPedidoBanner();
       aplicarModoGalpao();
       mostrarAbaAvaliacaoSeTiver();
+      mostrarAvisoLoja();
       if (_lojaPollInterval) clearInterval(_lojaPollInterval);
       _lojaPollInterval = setInterval(atualizarCatalogoLojaSemPerderDigitado, 60000); // a cada 1min
       iniciarEscutaItemStateLoja();
@@ -7337,6 +7373,7 @@ function logout() {
   { const ag = document.getElementById('agendaPainelLoja'); if (ag) ag.innerHTML = ''; agendaFecharForm(); }
   mesasParar(); { const mp = document.getElementById('mesasPainelLoja'); if (mp) mp.innerHTML = ''; }
   { const po = document.getElementById('supervPrintOverlay'); if (po) po.remove(); }
+  { const av = document.getElementById('avisoLojaModal'); if (av) av.remove(); }
   { const mp = document.getElementById('meusPedidosLista'); if (mp) { mp.innerHTML = '<p class="small">Carregando...</p>'; mp._pedidos = []; } }
   pararEscutaRecebimentos();
   pararEscutaNotas();
@@ -7406,6 +7443,7 @@ async function restaurarSessao() {
       renderPrazoPedidoBanner();
       aplicarModoGalpao();
       mostrarAbaAvaliacaoSeTiver();
+      mostrarAvisoLoja();
       if (_lojaPollInterval) clearInterval(_lojaPollInterval);
       _lojaPollInterval = setInterval(atualizarCatalogoLojaSemPerderDigitado, 60000); // a cada 1min
       iniciarEscutaItemStateLoja();
