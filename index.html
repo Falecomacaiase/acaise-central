@@ -1073,7 +1073,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.17-3";
+const APP_VERSION = "2026.12.17-4";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -3104,6 +3104,7 @@ async function carregarMeusPedidos() {
             ${statusBadge}
             ${p.urgencia?'<span style="background:#FFEBEE;color:#C62828;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700;margin-left:4px">🚨 URGÊNCIA</span>':''}
             ${p.despachado ? '' : htmlSeloForaHorario(p)}
+            ${p.despachado ? '' : htmlProntoLoja(p)}
           </div>
           <div style="font-size:12px;color:#777">${data}</div>
         </div>
@@ -3214,6 +3215,7 @@ function htmlRecebimentoLoja(rec, idx) {
 }
 
 function _pedidoDaListaLoja(idx) {
+  if (typeof idx === 'string' && idx.startsWith('pend')) return _recPend.lista[+idx.slice(4)];
   const lista = document.getElementById('meusPedidosLista')._pedidos || [];
   return lista[idx];
 }
@@ -3239,6 +3241,7 @@ async function confirmarRecebimentoOk(idx) {
   } catch(e) {
     alert('⚠️ ' + e.message);
   }
+  if (typeof idx === 'string') verificarRecebimentosPendentes();
   carregarMeusPedidos();
 }
 
@@ -3274,7 +3277,7 @@ function abrirProblemaRecebimento(idx) {
       <textarea id="recebProblemaObs" rows="3" style="width:100%;box-sizing:border-box;padding:8px;border:1px solid #ddd;border-radius:6px" placeholder="Ex: 2 potes de creme chegaram com a tampa violada"></textarea>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
         <button type="button" class="btn btn-secondary" onclick="document.getElementById('recebProblemaModal').remove()">Cancelar</button>
-        <button type="button" class="btn" style="background:#E65100" onclick="salvarProblemaRecebimento(${idx})">📨 Enviar para a franqueadora</button>
+        <button type="button" class="btn" style="background:#E65100" onclick="salvarProblemaRecebimento(${typeof idx === 'string' ? `'${idx}'` : idx})">📨 Enviar para a franqueadora</button>
       </div>
     </div>`;
   modal._itens = itens;
@@ -3317,6 +3320,7 @@ async function salvarProblemaRecebimento(idx) {
   } catch(e) {
     alert('⚠️ ' + e.message);
   }
+  if (typeof idx === 'string') verificarRecebimentosPendentes();
   carregarMeusPedidos();
 }
 
@@ -3464,6 +3468,257 @@ function renderPainelRecebimentos() {
   }
   html += `</div>`;
   wrap.innerHTML = html;
+}
+
+// ─── PEDIDO PRONTO PARA RETIRADA (dez/2026) ─────────────────────────────────
+// Pedido urgência/retirada: a franqueadora avisa que a separação terminou e a
+// loja recebe na hora uma janela "PEDIDO PRONTO PARA SER RETIRADO".
+// Doc SEPARADO 'pronto:<UNIDADE>:<id do pedido>' {pedidoKey, numeroPedido,
+// unidade, em, por, vistoLoja:{em}|null} — o documento do pedido não muda
+// (o boleto externo lê o pedido). A loja escuta só os da própria unidade.
+let _prontos = {};
+let _unsubProntos = null;
+let _prontoBipe = null;
+function chavePronto(p) { return 'pronto:' + p.unidade + ':' + String(p._storageKey || p._key || '').replace(/^pedido:/, ''); }
+function prontoDoPedido(p) {
+  if (!p || !p.unidade) return null;
+  const ch = chavePronto(p);
+  return _prontos[ch] || (_dataCache && _dataCache[ch] ? parseValue(_dataCache[ch]) : null);
+}
+function pedidoEhRetirada(p) { return !!(p && (p.urgencia || p.tipoEntrega === 'Retirada')); }
+function _bipeAviso() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.22, 0.44].forEach(t => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 988; g.gain.value = 0.18; o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.16); });
+  } catch(e) {}
+}
+
+async function avisarProntoRetirada(idx) {
+  const p = _pedidosCache[idx];
+  if (!p) return;
+  const ja = prontoDoPedido(p);
+  if (ja && !confirm(`A ${p.unidade} já foi avisada em ${fmtDataHora(ja.em)}${ja.vistoLoja ? ' (e viu)' : ''}.\n\nAvisar de novo?`)) return;
+  if (!ja && !confirm(`Avisar a ${p.unidade} que o pedido ${p.numeroPedido || ''} está PRONTO PARA SER RETIRADO?`)) return;
+  const ch = chavePronto(p);
+  const dados = { pedidoKey: p._storageKey || p._key, numeroPedido: p.numeroPedido || '', unidade: p.unidade, em: new Date().toISOString(), por: _funcaoAdmin === 'socio' ? 'Sócio' : 'Franqueadora', vistoLoja: null };
+  try {
+    await _col.doc(toDocId(ch)).set({ value: JSON.stringify(dados), originalKey: ch, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    _prontos[ch] = dados;
+    if (_dataCache) _dataCache[ch] = dados;
+    try { registrarLog('pronto_retirada', `📦 ${p.unidade}: pedido ${p.numeroPedido || ''} pronto para retirada`, 'Franqueadora', p.unidade); } catch(e) {}
+    if (_ultimosPedidosAdmin) renderPorUnidade(_ultimosPedidosAdmin);
+  } catch(e) {
+    alert('Não foi possível avisar a loja: ' + e.message);
+  }
+}
+
+// Selo no cartão do pedido (painel da franqueadora).
+function htmlSeloPronto(p) {
+  const pr = prontoDoPedido(p);
+  if (!pr) return '';
+  return `<span class="badge" style="margin-left:6px;background:#E8F5E9;color:#2E7D32">📦 Avisado: pronto p/ retirada • ${fmtDataHora(pr.em)}${pr.vistoLoja ? ` • 👀 loja viu ${fmtDataHora(pr.vistoLoja.em)}` : ' • loja ainda não viu'}</span>`;
+}
+
+// Painel: escuta os avisos de "pronto" para atualizar o "loja viu".
+function iniciarEscutaProntosAdmin() {
+  if (_unsubProntos || currentRole !== 'admin') return;
+  _unsubProntos = _col.where('originalKey', '>=', 'pronto:').where('originalKey', '<', 'pronto:').onSnapshot(snap => {
+    _prontos = {};
+    snap.forEach(d => { const x = d.data(); const v = parseValue(x.value); if (v && typeof v === 'object') { _prontos[x.originalKey] = v; if (_dataCache) _dataCache[x.originalKey] = v; } });
+    if (_ultimosPedidosAdmin) renderPorUnidade(_ultimosPedidosAdmin);
+  }, err => console.warn('Escuta de avisos de retirada:', err));
+}
+
+function pararEscutaProntos() {
+  if (_unsubProntos) { _unsubProntos(); _unsubProntos = null; }
+  if (_prontoBipe) { clearInterval(_prontoBipe); _prontoBipe = null; }
+  _prontos = {};
+  document.getElementById('prontoLojaModal')?.remove();
+}
+
+// Loja: escuta em tempo real só os avisos da própria unidade.
+function iniciarEscutaProntosLoja() {
+  pararEscutaProntos();
+  if (currentRole !== 'loja' || !currentUser) return;
+  const pre = 'pronto:' + currentUser + ':';
+  const u = currentUser;
+  _unsubProntos = _col.where('originalKey', '>=', pre).where('originalKey', '<', pre + '').onSnapshot(snap => {
+    if (currentUser !== u) return;
+    _prontos = {};
+    snap.forEach(d => { const x = d.data(); const v = parseValue(x.value); if (v && typeof v === 'object') _prontos[x.originalKey] = v; });
+    mostrarProntosLoja();
+  }, err => console.warn('Escuta de avisos de retirada:', err));
+}
+
+function _prontosNaoVistos() {
+  const lim = Date.now() - 3 * 86400000;
+  return Object.entries(_prontos).filter(([, v]) => !v.vistoLoja && new Date(v.em).getTime() >= lim);
+}
+
+function mostrarProntosLoja() {
+  const pend = _prontosNaoVistos();
+  document.getElementById('prontoLojaModal')?.remove();
+  if (_prontoBipe) { clearInterval(_prontoBipe); _prontoBipe = null; }
+  if (!pend.length || currentRole !== 'loja') return;
+  const m = document.createElement('div');
+  m.id = 'prontoLojaModal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(20,60,30,.6);z-index:7000;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:440px;width:100%;padding:24px 22px 18px;box-shadow:0 10px 34px rgba(0,0,0,.35);border-top:8px solid #2E7D32;text-align:center">
+    <div style="font-size:52px;line-height:1">📦</div>
+    <div style="font-size:23px;font-weight:900;color:#2E7D32;margin-top:8px;letter-spacing:.3px">PEDIDO PRONTO PARA SER RETIRADO</div>
+    <div style="font-size:14px;color:#555;margin-top:6px">A separação foi concluída. Pode vir buscar na central.</div>
+    <div style="background:#F1F8E9;border-radius:10px;padding:10px 12px;margin-top:14px;font-size:15px;line-height:1.7;text-align:left">
+      ${pend.map(([, v]) => `<div>🧾 Pedido <strong style="color:#5B2D8E">${escHtml(v.numeroPedido || '—')}</strong> <span class="small">— avisado às ${new Date(v.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`).join('')}
+    </div>
+    <button class="btn" id="prontoLojaOk" style="width:100%;margin-top:16px;font-size:17px;padding:13px;background:#2E7D32">👍 Ok, vamos buscar</button>
+  </div>`;
+  document.body.appendChild(m);
+  document.getElementById('prontoLojaOk').onclick = marcarProntosVistos;
+  _bipeAviso();
+  _prontoBipe = setInterval(_bipeAviso, 20000);
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('📦 Pedido pronto para retirada', { body: pend.map(([, v]) => v.numeroPedido).join(', '), icon: 'acaise-logo.png' }); } catch(e) {}
+  }
+}
+
+async function marcarProntosVistos() {
+  const btn = document.getElementById('prontoLojaOk');
+  if (btn) { btn.disabled = true; btn.textContent = 'Salvando...'; }
+  const agora = new Date().toISOString();
+  for (const [ch] of _prontosNaoVistos()) {
+    const ref = _col.doc(toDocId(ch));
+    try {
+      await _db.runTransaction(async t => {
+        const snap = await t.get(ref);
+        if (!snap.exists) return;
+        const v = parseValue(snap.data().value) || {};
+        if (v.vistoLoja) return;
+        t.set(ref, { value: JSON.stringify({ ...v, vistoLoja: { em: agora } }), originalKey: ch, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      });
+      if (_prontos[ch]) _prontos[ch].vistoLoja = { em: agora };
+    } catch(e) { console.warn(e); }
+  }
+  mostrarProntosLoja();
+}
+
+// Selo do aviso em "Meus Pedidos".
+function htmlProntoLoja(p) {
+  const pr = prontoDoPedido(p);
+  return pr ? `<span style="background:#E8F5E9;color:#2E7D32;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700;margin-left:4px">📦 Pronto p/ retirada desde ${fmtDataHora(pr.em)}</span>` : '';
+}
+
+// ─── CONFIRMAÇÃO DE RECEBIMENTO OBRIGATÓRIA (dez/2026) ──────────────────────
+// Quase nenhuma loja confirmava o recebimento e a franqueadora ficava esperando
+// para despachar. Agora, passado o horário em que o pedido já deveria ter
+// chegado, a tela da loja abre uma janela que só fecha respondendo:
+// "Recebi tudo certo", "Recebi com problema" ou "Ainda não chegou" (adia 3 h e
+// avisa no log). Com confirmação pendente a loja não envia pedido novo.
+const _recPend = { lista: [], intervalo: null };
+const RECEB_ADIAR_H = 3;
+function lojaDeveConfirmarRecebimento(u) { return acompLojaTemAba(u); }
+// Quando o pedido já deveria ter chegado (ms).
+function previsaoChegadaPedido(p) {
+  if (pedidoEhRetirada(p)) {
+    const pr = prontoDoPedido(p);
+    return pr ? new Date(pr.em).getTime() + 2 * 3600000 : new Date(p.dataEnvio).getTime() + 6 * 3600000;
+  }
+  if (p.prazoAjusteAte) { const d = new Date(p.prazoAjusteAte); d.setDate(d.getDate() + 1); d.setHours(16, 0, 0, 0); return d.getTime(); }
+  return new Date(p.dataEnvio).getTime() + 24 * 3600000;
+}
+
+async function buscarRecebimentosPendentes() {
+  const u = currentUser;
+  const desde = Date.now() - 21 * 86400000;
+  const snap = await _col.where('updatedAt', '>=', firebase.firestore.Timestamp.fromMillis(desde)).get();
+  const docs = {};
+  snap.forEach(d => { const x = d.data(); if (x.originalKey) docs[x.originalKey] = x.value; });
+  const lista = [];
+  Object.entries(docs).forEach(([k, val]) => {
+    if (!k.startsWith('pedido:') || k.split(':')[2] !== u) return;
+    const p = parseValue(val);
+    if (!p || p.despachado || p.unidade !== u || !p.dataEnvio) return;
+    if (new Date(p.dataEnvio).getTime() < desde) return;
+    p._storageKey = k;
+    const chR = chaveRecebimento(k);
+    if (docs[chR] || (_dataCache && _dataCache[chR])) return;
+    const chP = chavePronto(p);
+    if (docs[chP] && !_prontos[chP]) _prontos[chP] = parseValue(docs[chP]);
+    if (Date.now() < previsaoChegadaPedido(p)) return;
+    let adiado = 0;
+    try { adiado = +localStorage.getItem('acaise_naochegou_' + k) || 0; } catch(e) {}
+    if (adiado && Date.now() - adiado < RECEB_ADIAR_H * 3600000) return;
+    lista.push(p);
+  });
+  return lista.sort((a, b) => new Date(a.dataEnvio) - new Date(b.dataEnvio));
+}
+
+async function verificarRecebimentosPendentes() {
+  if (currentRole !== 'loja' || !lojaDeveConfirmarRecebimento(currentUser)) return [];
+  const u = currentUser;
+  let lista;
+  try { lista = await buscarRecebimentosPendentes(); } catch(e) { console.warn('Recebimentos pendentes:', e); return []; }
+  if (currentUser !== u) return [];
+  _recPend.lista = lista;
+  renderRecebimentosPendentes();
+  return lista;
+}
+
+function renderRecebimentosPendentes() {
+  document.getElementById('recebPendModal')?.remove();
+  const lista = _recPend.lista;
+  if (!lista.length || currentRole !== 'loja') return;
+  const m = document.createElement('div');
+  m.id = 'recebPendModal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(40,20,70,.6);z-index:6200;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:520px;width:100%;max-height:92vh;overflow:auto;padding:22px 20px 18px;box-shadow:0 10px 34px rgba(0,0,0,.35);border-top:8px solid #5B2D8E">
+    <div style="text-align:center"><div style="font-size:44px;line-height:1">📬</div>
+      <div style="font-size:21px;font-weight:800;color:#5B2D8E;margin-top:6px">Confirme o recebimento</div>
+      <div style="font-size:14px;color:#555;margin-top:6px;line-height:1.45">A franqueadora só fecha o pedido depois da sua confirmação. Confira a mercadoria e responda abaixo. Leva menos de 1 minuto. 🙏</div></div>
+    ${lista.map((p, i) => {
+      const total = Object.values(p.itens || {}).reduce((s, it) => s + (it.total || 0), 0);
+      const itens = Object.values(p.itens || {}).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+      return `<div style="border:1px solid #E1D5EE;border-radius:10px;padding:12px;margin-top:14px">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
+          <div><strong style="color:#5B2D8E;font-size:16px">${escHtml(p.numeroPedido || '—')}</strong>${p.urgencia ? ' <span style="background:#FFEBEE;color:#C62828;padding:2px 8px;border-radius:12px;font-size:11px;font-weight:700">🚨 URGÊNCIA</span>' : ''}</div>
+          <div class="small">enviado em ${fmtDataHora(p.dataEnvio)}</div>
+        </div>
+        <div class="small" style="margin-top:4px">${itens.length} itens • R$ ${total.toFixed(2).replace('.', ',')}</div>
+        <details style="margin-top:6px"><summary class="small" style="cursor:pointer;font-weight:600;color:#5B2D8E">Ver itens do pedido</summary>
+          <div style="font-size:13px;margin-top:6px;line-height:1.6">${itens.map(it => `${escHtml(it.nome)} — <strong>${fmtQtdItem(it)}</strong>`).join('<br>')}</div></details>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+          <button class="btn btn-sm" style="background:#2E7D32;flex:1;min-width:130px" onclick="confirmarRecebimentoOk('pend${i}')">✅ Recebi tudo certo</button>
+          <button class="btn btn-sm" style="background:#E65100;flex:1;min-width:130px" onclick="abrirProblemaRecebimento('pend${i}')">⚠️ Recebi com problema</button>
+          <button class="btn btn-sm btn-secondary" style="flex:1;min-width:130px" onclick="recebimentoAindaNaoChegou(${i})">🚚 Ainda não chegou</button>
+        </div>
+      </div>`;
+    }).join('')}
+  </div>`;
+  document.body.appendChild(m);
+}
+
+function recebimentoAindaNaoChegou(i) {
+  const p = _recPend.lista[i];
+  if (!p) return;
+  if (!confirm(`O pedido ${p.numeroPedido || ''} ainda NÃO chegou na loja?\n\nVamos perguntar de novo em ${RECEB_ADIAR_H} horas, e a franqueadora fica sabendo.`)) return;
+  try { localStorage.setItem('acaise_naochegou_' + p._storageKey, String(Date.now())); } catch(e) {}
+  try { registrarLog('recebimento_nao_chegou', `🚚 ${currentUser}: pedido ${p.numeroPedido || ''} ainda não chegou (informado pela loja)`, currentUser, currentUser); } catch(e) {}
+  _recPend.lista.splice(i, 1);
+  renderRecebimentosPendentes();
+}
+
+// Ao abrir a tela da loja: aviso de "pronto para retirada" em tempo real e
+// cobrança do recebimento (agora e a cada 15 min).
+function iniciarAvisosPedidosLoja() {
+  iniciarEscutaProntosLoja();
+  verificarRecebimentosPendentes();
+  if (_recPend.intervalo) clearInterval(_recPend.intervalo);
+  _recPend.intervalo = setInterval(verificarRecebimentosPendentes, 15 * 60000);
+}
+function pararAvisosPedidosLoja() {
+  pararEscutaProntos();
+  if (_recPend.intervalo) { clearInterval(_recPend.intervalo); _recPend.intervalo = null; }
+  _recPend.lista = [];
+  document.getElementById('recebPendModal')?.remove();
 }
 
 // Um pedido pode ser ajustado enquanto não tiver sido despachado e, se for um
@@ -7649,6 +7904,7 @@ async function doLogin() {
       aplicarModoGalpao();
       mostrarAbaAvaliacaoSeTiver();
       mostrarAvisoLoja();
+      iniciarAvisosPedidosLoja();
       if (_lojaPollInterval) clearInterval(_lojaPollInterval);
       _lojaPollInterval = setInterval(atualizarCatalogoLojaSemPerderDigitado, 60000); // a cada 1min
       iniciarEscutaItemStateLoja();
@@ -7703,6 +7959,7 @@ function logout() {
   { const av = document.getElementById('avisoLojaModal'); if (av) av.remove(); }
   { const mp = document.getElementById('meusPedidosLista'); if (mp) { mp.innerHTML = '<p class="small">Carregando...</p>'; mp._pedidos = []; } }
   pararEscutaRecebimentos();
+  pararAvisosPedidosLoja();
   pararEscutaNotas();
   _dataCache = null; // limpa cache ao sair
   document.getElementById('orderScreen').classList.add('hidden');
@@ -7771,6 +8028,7 @@ async function restaurarSessao() {
       aplicarModoGalpao();
       mostrarAbaAvaliacaoSeTiver();
       mostrarAvisoLoja();
+      iniciarAvisosPedidosLoja();
       if (_lojaPollInterval) clearInterval(_lojaPollInterval);
       _lojaPollInterval = setInterval(atualizarCatalogoLojaSemPerderDigitado, 60000); // a cada 1min
       iniciarEscutaItemStateLoja();
@@ -9086,6 +9344,15 @@ async function _submitOrderInterno(urgencia = false) {
       dataDespacho: null
     };
   } else {
+    // Recebimento pendente: só envia pedido novo depois de responder.
+    if (lojaDeveConfirmarRecebimento(currentUser)) {
+      const pend = await verificarRecebimentosPendentes();
+      if (pend.length) {
+        msgEl.style.color = '#C62828';
+        msgEl.textContent = '📬 Antes de enviar um pedido novo, confirme o recebimento do(s) pedido(s) anterior(es) na janela aberta.';
+        return;
+      }
+    }
     // Trava de duplicado: confere os pedidos desta loja dos últimos 30 min.
     let recentes = [];
     try { recentes = await pedidosRecentesDaLoja(currentUser, JANELA_DUPLICADO_MIN); } catch (e) { console.warn('checagem de duplicado falhou', e); }
@@ -9237,6 +9504,7 @@ async function loadAdminData(silencioso = false) {
     _ultimosPedidosAdmin = pedidos;
   }
   iniciarEscutaRecebimentos();
+  iniciarEscutaProntosAdmin();
   iniciarEscutaNotas();
   renderPainelRecebimentos();
 
@@ -9377,12 +9645,14 @@ function renderPorUnidade(pedidos) {
           ${p.despachado ? '<span class="badge" style="margin-left:6px;background:#eee;color:#888">✅ Despachado</span>' : ''}
           ${htmlSeloRecebimento(recebimentoDoPedido(p._storageKey))}
           ${p.despachado ? '' : htmlSeloForaHorario(p)}
+          ${p.despachado ? '' : htmlSeloPronto(p)}
           ${!p.despachado && itensPendentes(p).length ? `<span class="badge" style="margin-left:6px;background:#FFF3E0;color:#E65100">⏳ ${itensPendentes(p).length} pendente${itensPendentes(p).length > 1 ? 's' : ''}</span>` : ''}
           ${(p.itensAvulsos && p.itensAvulsos.length) ? `<span class="badge" style="margin-left:6px;background:#E3F2FD;color:#1565C0">📦 ${p.itensAvulsos.length} sem preço</span>` : ''}
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
           <span class="badge ${p.tipoEntrega === 'Retirada' ? 'badge-yellow' : 'badge-green'}">${p.tipoEntrega === 'Retirada' ? '🏪 Retirada' : '🚚 Entrega'}</span>
           <span class="small">${new Date(p.dataEnvio).toLocaleString('pt-BR')}</span>
+          ${(!p.despachado && pedidoEhRetirada(p)) ? `<button class="btn btn-xs" style="background:#2E7D32;color:#fff" onclick="avisarProntoRetirada(${idx})">📣 ${prontoDoPedido(p) ? 'Avisar de novo' : 'Avisar: pronto p/ retirada'}</button>` : ''}
           <button class="btn btn-secondary btn-xs" onclick="abrirRomaneioIdx(${idx})">🖨️ Romaneio</button>
           <button class="btn btn-secondary btn-xs" style="background:#FFEBEE;color:#C62828" onclick="excluirPedidoIdx(${idx})">🗑️ Excluir</button>
         </div>
