@@ -1067,7 +1067,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.16-6";
+const APP_VERSION = "2026.12.17-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -7848,8 +7848,8 @@ function updateOrderTotal() {
     // Unidades internas (GALPÃO) não têm pedido mínimo — não é venda.
     aviso.classList.toggle('hidden', total === 0 || total >= VALOR_MINIMO_PEDIDO || isUnidadeInterna(currentUser));
     // Aviso de valor mínimo é só informativo — não bloqueia o envio do pedido.
-    if (btnEnviar) btnEnviar.disabled = false;
-    if (btnEnviar) btnEnviar.style.opacity = '1';
+    if (btnEnviar) btnEnviar.disabled = !!_enviandoPedido;
+    if (btnEnviar) btnEnviar.style.opacity = _enviandoPedido ? '.6' : '1';
   }
 }
 
@@ -8805,7 +8805,84 @@ async function gerarNumeroPedido() {
   return `PED-${data}-${String(counter).padStart(3,'0')}`;
 }
 
+// ─── TRAVA CONTRA PEDIDO DUPLICADO (dez/2026) ───────────────────────────
+// Em 16/12 a PAULISTA mandou o mesmo pedido 4 vezes: o botão continuava
+// clicável durante o envio e não havia confirmação clara de que chegou.
+// 1) o botão trava enquanto envia; 2) antes de gravar um pedido NOVO, confere
+// no banco os pedidos da loja dos últimos 30 min — igual = bloqueia, diferente
+// = pergunta; 3) ao gravar, janela grande "Pedido recebido".
+var _enviandoPedido = false;
+const JANELA_DUPLICADO_MIN = 30;
+
 async function submitOrder(urgencia = false) {
+  if (_enviandoPedido) return;
+  _enviandoPedido = true;
+  const bEnv = document.getElementById('btnEnviarPedido');
+  const bUrg = document.getElementById('btnUrgencia');
+  const txtEnv = bEnv ? bEnv.textContent : '';
+  [bEnv, bUrg].forEach(b => { if (b) { b.disabled = true; b.style.opacity = '.6'; } });
+  if (bEnv) bEnv.textContent = '⏳ Enviando... aguarde';
+  try {
+    await _submitOrderInterno(urgencia);
+  } finally {
+    _enviandoPedido = false;
+    [bEnv, bUrg].forEach(b => { if (b) { b.disabled = false; b.style.opacity = '1'; } });
+    if (bEnv && bEnv.textContent === '⏳ Enviando... aguarde') bEnv.textContent = txtEnv;
+  }
+}
+
+function assinaturaPedido(itens, avulsos) {
+  const a = Object.keys(itens || {}).sort().map(id => id + '=' + (+(itens[id].qtd) || 0)).join('|');
+  const b = (avulsos || []).map(x => String(x.nome || x.descricao || '').trim().toLowerCase() + '=' + (x.qtd || x.quantidade || '')).sort().join('|');
+  return a + '#' + b;
+}
+
+// Pedidos desta loja enviados nos últimos minutos, lidos direto do banco.
+async function pedidosRecentesDaLoja(unidade, minutos) {
+  const desde = Date.now() - minutos * 60000;
+  const snap = await _col.where('updatedAt', '>=', firebase.firestore.Timestamp.fromMillis(desde)).get();
+  const lista = [];
+  snap.forEach(d => {
+    const k = d.data().originalKey || '';
+    if (!k.startsWith('pedido:') || k.split(':')[2] !== unidade) return;
+    const p = parseValue(d.data().value);
+    if (!p || !p.dataEnvio || new Date(p.dataEnvio).getTime() < desde) return;
+    lista.push(p);
+  });
+  return lista.sort((x, y) => new Date(y.dataEnvio) - new Date(x.dataEnvio));
+}
+
+function mostrarPedidoRecebido(p, jaExistia, ajuste) {
+  document.getElementById('pedidoRecebidoModal')?.remove();
+  const hora = new Date(p.dataEnvio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const dia = new Date(p.dataEnvio).toLocaleDateString('pt-BR');
+  const nItens = Object.keys(p.itens || {}).length + (p.itensAvulsos || []).length;
+  const total = Object.values(p.itens || {}).reduce((s, i) => s + (i.total || 0), 0);
+  const emAnalise = p.foraDoHorario && p.foraDoHorario.status === 'analise';
+  const m = document.createElement('div');
+  m.id = 'pedidoRecebidoModal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(20,60,30,.55);z-index:6500;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:440px;width:100%;padding:24px 22px 18px;box-shadow:0 10px 34px rgba(0,0,0,.3);border-top:6px solid ${jaExistia ? '#E65100' : '#2E7D32'};text-align:center">
+    <div style="font-size:46px;line-height:1">${jaExistia ? '⚠️' : '✅'}</div>
+    <div style="font-size:21px;font-weight:800;color:${jaExistia ? '#E65100' : '#2E7D32'};margin-top:8px">${jaExistia ? 'Este pedido JÁ TINHA CHEGADO' : (ajuste ? 'Ajuste salvo!' : 'Pedido recebido!')}</div>
+    <div style="font-size:14px;color:#555;margin-top:6px">${jaExistia ? 'Encontramos um pedido igual enviado há pouco. Por isso este <strong>não foi enviado de novo</strong>.' : 'A franqueadora já recebeu o seu pedido.'}</div>
+    <div style="background:#F3EEF8;border-radius:10px;padding:12px;margin-top:14px;font-size:15px;line-height:1.6;text-align:left">
+      <div>🧾 Pedido: <strong style="color:#5B2D8E">${escHtml(p.numeroPedido || '—')}</strong></div>
+      <div>🕒 Enviado em: <strong>${dia} às ${hora}</strong></div>
+      <div>📦 Itens: <strong>${nItens}</strong> · 💰 Total: <strong>R$ ${total.toFixed(2).replace('.', ',')}</strong></div>
+      ${p.urgencia ? '<div style="color:#C62828;font-weight:700">🚨 Pedido urgência</div>' : ''}
+      ${emAnalise ? '<div style="color:#E65100;font-weight:700">⏳ Fora do horário: em análise</div>' : ''}
+    </div>
+    <div style="font-size:14px;color:#333;margin-top:14px;font-weight:700">👉 Não precisa enviar de novo.</div>
+    <div style="font-size:13px;color:#666;margin-top:4px">Para mudar algo, use <strong>"Ajustar"</strong> em <strong>Meus Pedidos</strong>.</div>
+    <button class="btn" style="width:100%;margin-top:16px;font-size:16px;padding:12px" onclick="document.getElementById('pedidoRecebidoModal').remove()">OK, entendi 👍</button>
+    <button class="btn" style="width:100%;margin-top:8px;background:#fff;color:#5B2D8E;border:1px solid #5B2D8E" id="pedidoRecebidoVer">🧾 Ver comprovante</button>
+  </div>`;
+  document.body.appendChild(m);
+  document.getElementById('pedidoRecebidoVer').onclick = () => { m.remove(); abrirRomaneioLojaObjeto(p); };
+}
+
+async function _submitOrderInterno(urgencia = false) {
   const msgEl = document.getElementById('orderMsg');
   msgEl.style.color = '#555';
   msgEl.textContent = "Enviando...";
@@ -8919,6 +8996,29 @@ async function submitOrder(urgencia = false) {
       dataDespacho: null
     };
   } else {
+    // Trava de duplicado: confere os pedidos desta loja dos últimos 30 min.
+    let recentes = [];
+    try { recentes = await pedidosRecentesDaLoja(currentUser, JANELA_DUPLICADO_MIN); } catch (e) { console.warn('checagem de duplicado falhou', e); }
+    if (recentes.length) {
+      const assin = assinaturaPedido(itens, itensAvulsos);
+      const igual = recentes.find(p => assinaturaPedido(p.itens, p.itensAvulsos) === assin);
+      if (igual) {
+        msgEl.style.color = '#E65100';
+        msgEl.textContent = `⚠️ Este pedido já tinha chegado (${igual.numeroPedido}). Não foi enviado de novo.`;
+        try { registrarLog('pedido_duplicado_bloqueado', `🛑 ${currentUser} tentou reenviar o pedido ${igual.numeroPedido} (bloqueado)`, currentUser, currentUser); } catch (e) {}
+        mostrarPedidoRecebido(igual, true);
+        return;
+      }
+      const ult = recentes[0];
+      const horaUlt = new Date(ult.dataEnvio).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      const novoMesmo = confirm(
+        `⚠️ Vocês já enviaram o pedido ${ult.numeroPedido} hoje às ${horaUlt}.\n\n` +
+        "Se continuar, vai chegar um SEGUNDO pedido, separado do primeiro.\n\n" +
+        "Para acrescentar ou mudar itens do pedido anterior, clique em CANCELAR e use \"Ajustar\" em Meus Pedidos.\n\n" +
+        "Enviar um NOVO pedido mesmo assim?"
+      );
+      if (!novoMesmo) { msgEl.style.color = '#555'; msgEl.textContent = "Envio cancelado."; return; }
+    }
     const numeroPedidoNovo = await gerarNumeroPedido();
     const prazo = urgencia ? null : calcularProximaEntrega(currentUser);
     pedido = {
@@ -8982,8 +9082,8 @@ async function submitOrder(urgencia = false) {
     atualizarContadorItensAvulsos();
     updateOrderTotal();
 
-    // Abre o comprovante/romaneio na hora, pra imprimir se quiser
-    abrirRomaneioLojaObjeto(pedido);
+    // Confirmação bem visível (o comprovante abre pelo botão da janela)
+    mostrarPedidoRecebido(pedido, false, !!editando);
   } catch (e) {
     msgEl.style.color = '#C62828';
     msgEl.textContent = "Erro ao enviar pedido: " + e.message;
