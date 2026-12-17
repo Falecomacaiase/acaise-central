@@ -2,7 +2,7 @@
 // Para mudar regras, checklist ou fichas: editar aqui e publicar.
 // Os ids dos itens do checklist NÃO devem mudar (a Central usa para acompanhar).
 window.MANUAL = window.MANUAL || {};
-MANUAL.versao = '2026-12-16b';
+MANUAL.versao = '2026-12-17a';
 // Regras e checklist abaixo são o PADRÃO. Se um sócio editar pela Central, vale
 // o que estiver no doc 'config' da coleção acaise_manual.
 
@@ -18,8 +18,8 @@ MANUAL.checklist = [
   { id: 'abertura', nome: 'Abertura', icone: '☀️', dica: 'Antes de abrir as portas.', itens: [
     { id: 'ab_uniforme', t: 'Camisa da marca, calçado fechado, cabelo preso, sem anéis, pulseiras ou relógio' },
     { id: 'ab_maos', t: 'Lavei as mãos e higienizei a bancada' },
-    { id: 'ab_freezer', t: 'Conferi a temperatura dos freezers', campo: 'Temperatura (°C)' },
-    { id: 'ab_acai', t: 'Rebati todos os açaís (Artesanal, Mel e Zero) sem acrescentar nada' },
+    { id: 'ab_freezer', t: 'Freezers gelando bem: açaís firmes, sem derreter nas bordas e sem excesso de gelo' },
+    { id: 'ab_acai', t: 'Rebati todos os açaís (Artesanal, Mel e Zero) sem acrescentar nada e conferi textura e consistência: cremosos, lisos e sem cristais de gelo' },
     { id: 'ab_validade', t: 'Conferi validade e etiqueta dos produtos abertos' },
     { id: 'ab_toppings', t: 'Abasteci os toppings nos potes, todos tampados' },
     { id: 'ab_embalagens', t: 'Repus copos, colheres, tampas, guardanapos e embalagens de viagem' },
