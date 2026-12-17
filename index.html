@@ -253,6 +253,7 @@
       <button class="tab-btn" id="tabBtnMeusPedidos" onclick="switchLojaTab('meusPedidos')">📦 Meus Pedidos</button>
       <button class="tab-btn" id="tabBtnEstoqueLoja" onclick="switchLojaTab('estoque')" style="display:none">🧮 Contagem de Estoque</button>
       <button class="tab-btn" id="tabBtnAvaliacao" onclick="switchLojaTab('avaliacao')" style="display:none">⭐ Minha Avaliação</button>
+      <button class="tab-btn" id="tabBtnAcompLoja" onclick="switchLojaTab('acomp')" style="display:none">📋 Acompanhamento Unidade</button>
       <button class="tab-btn" id="tabBtnAgendaLoja" onclick="switchLojaTab('agenda')" style="display:none">📅 Agenda</button>
       <button class="tab-btn" id="tabBtnMesasLoja" onclick="switchLojaTab('mesas')" style="display:none">🍽️ Pedidos na Mesa</button>
     </div>
@@ -348,6 +349,11 @@
     <!-- MINHA AVALIAÇÃO: posição na rede + reputação (supervisões) — só da própria loja -->
     <div id="lojaTabAvaliacao" class="hidden">
       <div id="avaliacaoPainel"><p class="small">Carregando...</p></div>
+    </div>
+
+    <!-- ACOMPANHAMENTO UNIDADE: checklist do Manual do Colaborador, só da própria loja -->
+    <div id="lojaTabAcomp" class="hidden">
+      <div id="acompPainelLoja"><p class="small">Carregando...</p></div>
     </div>
 
     <!-- AGENDA da rede (eventos e ativações) -->
@@ -1067,14 +1073,14 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.17-2";
+const APP_VERSION = "2026.12.17-3";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
 const UNIDADES_CLIENTES = ["STADIUM", "REDMART"];
 // Cliente com catálogo fechado: na tela de pedido só aparecem estes itens.
 // REDMART compra só os potes de 1,5 L (tradicional e nuts) e o picolé.
-const CATALOGO_FIXO_UNIDADE = { "REDMART": ["PA96", "PA97", "PA98"] };
+const CATALOGO_FIXO_UNIDADE = { "REDMART": ["PA96", "PA97", "Prod_1794483962623", "PA98"] }; // Prod_1794483962623 = Açaí Pote 1,5lt ZERO (cx c/4), liberado 17/12
 function itemNoCatalogoDaUnidade(unidade, itemId) {
   const lista = CATALOGO_FIXO_UNIDADE[unidade];
   return !lista || lista.includes(itemId);
@@ -1700,6 +1706,9 @@ function switchLojaTab(tab) {
   document.getElementById('tabBtnMesasLoja').classList.toggle('active', tab === 'mesas');
   document.getElementById('lojaTabEstoque').classList.toggle('hidden', tab !== 'estoque');
   document.getElementById('tabBtnEstoqueLoja').classList.toggle('active', tab === 'estoque');
+  document.getElementById('lojaTabAcomp').classList.toggle('hidden', tab !== 'acomp');
+  document.getElementById('tabBtnAcompLoja').classList.toggle('active', tab === 'acomp');
+  if (tab === 'acomp') acompLojaIniciar();
   if (tab === 'estoque') estqIniciar('estqPainelLoja', currentUser);
   if (tab === 'meusPedidos') carregarMeusPedidos();
   if (tab === 'avaliacao') carregarMinhaAvaliacao();
@@ -2232,6 +2241,8 @@ function mostrarAbaAvaliacaoSeTiver() {
   if (ba) ba.style.display = (AGENDA_MAPA[currentUser] || currentUser === 'GALPÃO') ? '' : 'none';
   const be = document.getElementById('tabBtnEstoqueLoja');
   if (be) be.style.display = estqLojaTemAba(currentUser) ? '' : 'none';
+  const bac = document.getElementById('tabBtnAcompLoja');
+  if (bac) bac.style.display = acompLojaTemAba(currentUser) ? '' : 'none';
   const bm = document.getElementById('tabBtnMesasLoja');
   const slugMesa = mesaSlugDaUnidade(currentUser);
   if (bm) bm.style.display = slugMesa ? '' : 'none';
@@ -3809,6 +3820,84 @@ async function carregarAvisosManual() {
     _man.leituras = {}; l.docs.forEach(d => { const v = d.data(); _man.leituras[v.aviso] = v.quem || {}; });
   } catch(e) { console.warn(e); }
 }
+// ── Aba "📋 Acompanhamento Unidade" na tela da loja (dez/2026) ──
+// O franqueado acompanha o checklist do Manual do Colaborador da PRÓPRIA loja:
+// hoje item a item (quem marcou e a hora) e os últimos 14 dias. Só leitura,
+// por id de documento (chk_<loja>_<data>), nunca lista outras lojas.
+const _acomp = { dias: {}, dia: null, loja: null };
+const MANUAL_INICIO = '2026-12-16'; // lançamento do manual: dias antes disso não contam
+function acompLojaTemAba(u) {
+  return !!u && !UNIDADES_CLIENTES.includes(u) && !isUnidadeInterna(u) && u !== 'EVENTOS' && !UNIDADES_INATIVAS.includes(u);
+}
+async function acompLojaIniciar() {
+  const el = document.getElementById('acompPainelLoja');
+  if (!el) return;
+  el.innerHTML = '<p class="small">Carregando o checklist da sua loja...</p>';
+  try {
+    await carregarConteudoManual();
+    await carregarConfigManual();
+    const loja = currentUser;
+    const datas = Array.from({ length: 14 }, (_, i) => _manHoje(-i)).filter(d => d >= MANUAL_INICIO);
+    const docs = await Promise.all(datas.map(d => _colManual.doc('chk_' + _manSlug(loja) + '_' + d).get()));
+    if (loja !== currentUser) return; // trocou de loja no meio
+    _acomp.loja = loja; _acomp.dias = {};
+    docs.forEach((d, i) => { _acomp.dias[datas[i]] = d.exists ? (d.data().itens || {}) : {}; });
+    if (!_acomp.dia || !_acomp.dias[_acomp.dia]) _acomp.dia = datas[0];
+    renderAcompLoja();
+  } catch(e) {
+    console.warn(e);
+    el.innerHTML = '<p class="small" style="color:#C62828">Não foi possível carregar o checklist agora. Verifique a internet e toque em Atualizar.</p><button class="btn btn-sm" onclick="acompLojaIniciar()">🔄 Atualizar</button>';
+  }
+}
+function renderAcompLoja() {
+  const el = document.getElementById('acompPainelLoja');
+  if (!el) return;
+  const hoje = _manHoje(0);
+  const dia = _acomp.dia || hoje;
+  const it = _acomp.dias[dia] || {};
+  const p = _manPct(it);
+  const fmtD = d => { const [a, m, dd] = d.split('-'); const sem = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][new Date(+a, +m - 1, +dd).getDay()]; return `${sem} ${dd}/${m}`; };
+  const hora = iso => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const datas = Object.keys(_acomp.dias).sort().reverse();
+  const comDado = datas.filter(d => _manPct(_acomp.dias[d]).f > 0);
+  const media = comDado.length ? Math.round(datas.reduce((s, d) => s + _manPct(_acomp.dias[d]).pct, 0) / datas.length) : 0;
+  const pessoas = [...new Set(Object.values(it).filter(r => r.feito).map(r => r.por))];
+  const secs = MANUAL.checklist.map(s => {
+    const f = s.itens.filter(i => it[i.id] && it[i.id].feito).length;
+    const pct = Math.round(f / s.itens.length * 100);
+    return `<div style="border:1px solid #eee;border-radius:10px;padding:10px 12px;margin-top:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><strong>${s.icone || ''} ${escHtml(s.nome)}</strong><span style="font-weight:700;color:${_manCor(pct)}">${f}/${s.itens.length}</span></div>
+      ${s.itens.map(i => { const r = it[i.id]; const ok = r && r.feito;
+        return `<div style="display:flex;gap:8px;padding:5px 0;border-top:1px solid #f5f5f5;font-size:14px"><span>${ok ? '✅' : '⬜'}</span><div style="flex:1;${ok ? '' : 'color:#888'}">${escHtml(i.t)}${ok ? `<div class="small" style="color:#666">${escHtml(r.por || '—')} às ${hora(r.em)}${r.valor ? ' · ' + escHtml(r.valor) : ''}</div>` : ''}</div></div>`; }).join('')}
+    </div>`;
+  }).join('');
+  const barras = datas.slice().reverse().map(d => { const pp = _manPct(_acomp.dias[d]);
+    return `<div onclick="_acomp.dia='${d}';renderAcompLoja()" title="${fmtD(d)}: ${pp.pct}%" style="cursor:pointer;text-align:center;flex:1;min-width:34px;padding:4px 2px;border-radius:8px;${d === dia ? 'background:#EDE7F6;outline:2px solid #5B2D8E' : ''}">
+      <div style="height:46px;display:flex;align-items:flex-end;justify-content:center"><div style="width:16px;height:${Math.max(3, Math.round(pp.pct * 0.46))}px;background:${pp.f ? _manCor(pp.pct) : '#E0E0E0'};border-radius:3px"></div></div>
+      <div style="font-size:10px;color:#555;margin-top:3px;white-space:nowrap">${fmtD(d).replace(' ', '<br>')}</div>
+      <div style="font-size:10px;font-weight:700;color:${pp.f ? _manCor(pp.pct) : '#aaa'}">${pp.pct}%</div></div>`; }).join('');
+  el.innerHTML = `
+    <div class="card" style="margin-top:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div><div style="font-size:18px;font-weight:700;color:#5B2D8E">📋 Checklist da equipe — ${escHtml(currentUser)}</div>
+          <div class="small">Marcado pelos colaboradores no <strong>Manual do Colaborador</strong>. Toque num dia para ver os detalhes.</div></div>
+        <button class="btn btn-sm" onclick="acompLojaIniciar()">🔄 Atualizar</button>
+      </div>
+      <div style="display:flex;gap:2px;margin-top:12px;overflow-x:auto">${barras}</div>
+      <div class="small" style="margin-top:6px">Média ${datas.length < 14 ? 'desde ' + fmtD(MANUAL_INICIO) : 'dos últimos 14 dias'}: <strong style="color:${_manCor(media)}">${media}%</strong> · Dias com checklist: <strong>${comDado.length} de ${datas.length}</strong></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+        <div style="font-size:16px;font-weight:700">${dia === hoje ? 'Hoje' : 'Dia'} · ${fmtD(dia)}${dia === hoje ? ' <span class="small" style="font-weight:400;color:#888">(dia em andamento)</span>' : ''}</div>
+        <div style="font-size:22px;font-weight:800;color:${_manCor(p.pct)}">${p.pct}% <span style="font-size:13px;font-weight:600;color:#666">(${p.f} de ${p.t})</span></div>
+      </div>
+      <div style="height:10px;background:#eee;border-radius:5px;overflow:hidden;margin-top:8px"><div style="width:${p.pct}%;height:100%;background:${_manCor(p.pct)}"></div></div>
+      ${pessoas.length ? `<div class="small" style="margin-top:8px">👥 Quem marcou: <strong>${pessoas.map(escHtml).join(', ')}</strong></div>` : `<div class="small" style="margin-top:8px;color:#C62828">Nenhum item marcado neste dia.</div>`}
+      ${secs}
+      <div class="small" style="margin-top:12px;color:#666">O checklist é preenchido pela equipe no Manual do Colaborador: <a href="${MANUAL_URL}" target="_blank" rel="noopener">${MANUAL_URL}</a></div>
+    </div>`;
+}
+
 async function carregarChecklistsManual() {
   try {
     const desde = _manHoje(-6) < _man.data ? _manHoje(-6) : _man.data;
@@ -7608,6 +7697,7 @@ function logout() {
   try { switchLojaTab('fazerPedido'); } catch(e) {}
   { const ap = document.getElementById('avaliacaoPainel'); if (ap) ap.innerHTML = '<p class="small">Carregando...</p>'; }
   { const ag = document.getElementById('agendaPainelLoja'); if (ag) ag.innerHTML = ''; agendaFecharForm(); }
+  { const ac = document.getElementById('acompPainelLoja'); if (ac) ac.innerHTML = '<p class="small">Carregando...</p>'; _acomp.dia = null; }
   mesasParar(); { const mp = document.getElementById('mesasPainelLoja'); if (mp) mp.innerHTML = ''; }
   { const po = document.getElementById('supervPrintOverlay'); if (po) po.remove(); }
   { const av = document.getElementById('avisoLojaModal'); if (av) av.remove(); }
