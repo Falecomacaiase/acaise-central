@@ -1073,7 +1073,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.17-4";
+const APP_VERSION = "2026.12.18-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -4544,6 +4544,9 @@ async function iniciarEstoqueLojas() {
   if (!alvo) return;
   alvo.innerHTML = '<p class="small">Carregando...</p>';
   try {
+    // Lojas cadastradas pelo painel (Setúbal, Paulista, Caruaru 2, Tacaruna...)
+    // vêm de extraUnidades; se a aba abrir antes de carregarem, sumiam daqui.
+    if (!extraUnidades.length) await loadExtraUnidades();
     const snap = await _colEstq.get();
     const todas = [];
     snap.forEach(d => { const x = d.data(); x._id = d.id; todas.push(x); });
@@ -4559,6 +4562,8 @@ async function iniciarEstoqueLojas() {
 function estqAdmRender() {
   const alvo = document.getElementById('estqPainelAdmin');
   const lojas = nomesUnidadesAtivas().filter(estqLojaTemAba);
+  // Toda loja que salvou contagem aparece, mesmo que a lista de unidades falhe.
+  _estqAdm.todas.forEach(c => { if (c.unidade && !lojas.includes(c.unidade) && !UNIDADES_INATIVAS.includes(c.unidade)) lojas.push(c.unidade); });
   const ultima = {};
   _estqAdm.todas.forEach(c => { if (!ultima[c.unidade]) ultima[c.unidade] = c; });
   const cartoes = lojas.map(u => {
