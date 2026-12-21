@@ -403,6 +403,7 @@
       <button class="tab-btn" id="tabBtnEstoqueLojas" onclick="switchAdminTab('estoquelojas')">📦 Estoque Real das Lojas</button>
       <button class="tab-btn" id="tabBtnFechamentos" onclick="switchAdminTab('fechamentos')">🏪 Acompanhamento Loja Boa Viagem</button>
       <button class="tab-btn" id="tabBtnMargens" onclick="switchAdminTab('margens')">💹 Margem do Galpão</button>
+      <button class="tab-btn" id="tabBtnPrecificacao" onclick="switchAdminTab('precificacao')">🧮 Precificação do Cardápio</button>
       <button class="tab-btn" id="tabBtnSupervisoes" onclick="switchAdminTab('supervisoes')">🔍 Supervisões</button>
       <button class="tab-btn" id="tabBtnAgenda" onclick="switchAdminTab('agenda')">📅 Agenda</button>
       <button class="tab-btn" id="tabBtnManual" onclick="switchAdminTab('manual')">📘 Manual do Colaborador</button>
@@ -947,6 +948,11 @@
       <div id="margensPainel"><p class="small">Carregando...</p></div>
     </div>
 
+    <!-- ABA: PRECIFICAÇÃO DO CARDÁPIO (só sócios) -->
+    <div id="tabPrecificacao" class="hidden">
+      <div id="precificacaoPainel"><p class="small">Carregando...</p></div>
+    </div>
+
   </div>
 
   <!-- RECEBIMENTO DE NOTAS (funcionário do galpão / Boa Viagem) -->
@@ -1073,7 +1079,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.21-1";
+const APP_VERSION = "2026.12.21-2";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1250,7 +1256,7 @@ const SENHA_MASTER_HASH = 'b01fe05940a1eb5a2b18ab988a71aae254bdaaca8f1a9ac186928
 // O PIN fica só como hash no documento 'acessoSocios' do banco (não no código
 // público) e é um só para todos os sócios. É uma barreira para a equipe, não
 // proteção contra quem tem conhecimento técnico (a regra do Firestore é aberta).
-const ABAS_SO_SOCIOS = ['cadastros', 'boletos'];
+const ABAS_SO_SOCIOS = ['cadastros', 'boletos', 'precificacao'];
 let _funcaoAdmin = null; // 'socio' | 'colab'
 
 async function pinSociosHash() {
@@ -3919,7 +3925,7 @@ function atualizarAlertaMenu() {
 }
 
 function switchAdminTab(tab) {
-  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Supervisoes','Agenda','Mesas','EstoqueLojas','Manual'].forEach(t => {
+  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Precificacao','Supervisoes','Agenda','Mesas','EstoqueLojas','Manual'].forEach(t => {
     const el = document.getElementById('tab'+t);
     const btn = document.getElementById('tabBtn'+t);
     if(el) el.classList.toggle('hidden', tab !== t.toLowerCase());
@@ -3939,6 +3945,7 @@ function switchAdminTab(tab) {
   if (tab === 'notas') { iniciarEscutaNotas(); renderPainelNotas(); }
   if (tab === 'fechamentos') { iniciarFechamentos(); }
   if (tab === 'margens') { iniciarMargens(); }
+  if (tab === 'precificacao') { iniciarPrecificacao(); }
   if (tab === 'supervisoes') { iniciarSupervisoes(); }
   if (tab === 'agenda') { agendaIniciar('agendaPainelAdmin'); }
   if (tab === 'estoquelojas') { iniciarEstoqueLojas(); }
@@ -3947,6 +3954,592 @@ function switchAdminTab(tab) {
 }
 
 // ─── MANUAL DO COLABORADOR (dez/2026) ───────────────────────────────────────
+// ═══ 🧮 PRECIFICAÇÃO DO CARDÁPIO (v2026.12.21-2, só sócios) ═══
+// Custo de cada produto do cardápio das lojas = ficha técnica do Manual
+// (manual/conteudo.js, MANUAL.fichas) × preço que a loja paga à Central
+// (itemState.venda || CATALOGO.preco) ÷ rendimento do item (8 kg, c/10, 500 g...).
+// Hortifruti e o que a loja compra fora: preço manual por insumo.
+// Custos fixos do mês (por perfil de loja) ÷ faturamento = % sobre cada venda;
+// custos da venda no balcão (imposto, maquininha, royalties...) e no delivery
+// (comissão, pagamento online, embalagem extra) → quanto sobra e preço sugerido.
+// Mudar preço aqui é só simulação (não altera cardápio nem Manual).
+// Doc 'precificacaoCardapio' (transação por seção):
+//   { rev, perfil, perfis:[{id,nome,faturamento,fixos:[{nome,valor}]}],
+//     balcao:{imposto,cartao,royalties,fundo,outros}, delivery:{comissao,pagamento,acrescimo,embalagem,outros},
+//     alvo, insumos:{<nome na ficha>:{id|'__topping'|null, rend:{g,ml,un}, preco:{g:R$/kg, ml:R$/L, un:R$/un}}},
+//     emb:{<cat|produto|tamanho>:[{id,qtd}]}, sim:{<cat|produto|tamanho>:{b,d}} }
+const PRC_DOC = 'precificacaoCardapio';
+const PRC_FIXOS_PADRAO = ['Aluguel', 'Condomínio / IPTU', 'Energia', 'Água', 'Internet / telefone', 'Funcionários (salários + encargos)', 'Pró-labore', 'Contador', 'Sistema / PDV', 'Aluguel das maquininhas', 'Marketing local', 'Manutenção', 'Outros'];
+const PRC_TOPPINGS = ['Leite em pó', 'Leite condensado', 'Granola Tia Sônia', 'Paçoca'];
+const PRC_STOP = new Set(['dos', 'das', 'com', 'base', 'escolha', 'cliente', 'lugar', 'somente', 'pct', 'und', 'uni', 'cada', 'sem']);
+function prcPadrao() {
+  return {
+    rev: 0, perfil: 'padrao',
+    perfis: [{ id: 'padrao', nome: 'Loja padrão', faturamento: 0, fixos: PRC_FIXOS_PADRAO.map(n => ({ nome: n, valor: 0 })) }],
+    balcao: { imposto: 6, cartao: 2.5, royalties: 0, fundo: 0, outros: 0 },
+    delivery: { comissao: 12, pagamento: 3.2, acrescimo: 0, embalagem: 0, outros: 0 },
+    alvo: 15, insumos: {}, emb: {}, sim: {}
+  };
+}
+const _prc = { cfg: null, fichas: [], cats: {}, cat: [], catMap: {}, aba: 'cardapio', abertos: {}, catFiltro: '', insFiltro: '', insLista: [] };
+
+function prcNum(v) {
+  if (v == null) return 0;
+  const s = String(v).trim().replace(',', '.');
+  if (!s || s === '-') return 0;
+  const f = s.match(/^(\d+)\s*\/\s*(\d+)/);
+  if (f) return +f[1] / +f[2];
+  const n = parseFloat(s);
+  return isFinite(n) ? n : 0;
+}
+function prcPct(n) { return (Number(n) || 0).toFixed(1).replace('.', ',') + '%'; }
+function prcNorm(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+function prcTokens(s) { return prcNorm(s).split(/[^a-z0-9]+/).filter(t => t.length >= 3 && !PRC_STOP.has(t) && !/^\d/.test(t)); }
+
+async function iniciarPrecificacao() {
+  const alvo = document.getElementById('precificacaoPainel');
+  if (!alvo) return;
+  if (_funcaoAdmin !== 'socio') { alvo.innerHTML = '<p class="small">Esta aba é só para os sócios.</p>'; return; }
+  alvo.innerHTML = '<p class="small">Carregando...</p>';
+  try {
+    await loadItemState();
+    const M = await carregarConteudoManual();
+    _prc.fichas = (M && M.fichas && M.fichas.products) || [];
+    _prc.cats = (M && M.fichas && M.fichas.cats) || {};
+    const s = await _col.doc(toDocId(PRC_DOC)).get();
+    const salvo = s.exists ? (parseValue(s.data().value) || {}) : {};
+    const p = prcPadrao();
+    _prc.cfg = Object.assign(p, salvo);
+    _prc.cfg.balcao = Object.assign(prcPadrao().balcao, salvo.balcao || {});
+    _prc.cfg.delivery = Object.assign(prcPadrao().delivery, salvo.delivery || {});
+    if (!Array.isArray(_prc.cfg.perfis) || !_prc.cfg.perfis.length) _prc.cfg.perfis = prcPadrao().perfis;
+    ['insumos', 'emb', 'sim'].forEach(k => { if (!_prc.cfg[k] || typeof _prc.cfg[k] !== 'object') _prc.cfg[k] = {}; });
+  } catch (e) { alvo.innerHTML = `<p style="color:#C62828">Erro ao carregar: ${escHtml(e.message)}</p>`; return; }
+  if (!_prc.fichas.length) { alvo.innerHTML = '<p style="color:#C62828">Não encontrei as fichas técnicas do Manual (manual/conteudo.js).</p>'; return; }
+  prcMontarCatalogo();
+  prcRender();
+}
+
+function prcMontarCatalogo() {
+  _prc.cat = Object.values(CATALOGO).flat().map(it => ({
+    id: it.id, nome: it.nome,
+    preco: Number(itemState[it.id]?.venda || it.preco) || 0,
+    disp: itemState[it.id]?.disponivel !== false,
+    tok: prcTokens(it.nome)
+  }));
+  _prc.catMap = {};
+  _prc.cat.forEach(it => { _prc.catMap[it.id] = it; });
+}
+
+// Rendimento pelo nome do item: "Açaí Art 08Kg" = 8000 g; "Polpa de Uva c/10" = 10 un;
+// "Frango Grelhado 100g (pct c/05)" = 500 g e 5 un; "Polpa Açaí 10X100g" = 1000 g.
+function prcRendCatalogo(nome) {
+  const s = prcNorm(nome).replace(/(\d),(\d)/g, '$1.$2');
+  let m, n = null, g = null, ml = null;
+  if ((m = s.match(/c\/\s*(\d+)/))) n = +m[1];
+  if ((m = s.match(/(\d+)\s*x\s*(\d+(?:\.\d+)?)\s*(kg|g)\b/))) { g = +m[1] * +m[2] * (m[3] === 'kg' ? 1000 : 1); n = n || +m[1]; }
+  else if ((m = s.match(/(\d+(?:\.\d+)?)\s*kg\b/))) g = +m[1] * 1000;
+  else if ((m = s.match(/(\d+(?:\.\d+)?)\s*gr?\b/))) { g = +m[1]; if (n) g *= n; }
+  else if (/\bkg\b/.test(s)) g = 1000;
+  if ((m = s.match(/(\d+(?:\.\d+)?)\s*(?:lt|l|litros?)\b/))) ml = +m[1] * 1000;
+  else if ((m = s.match(/(\d+)\s*ml\b/))) ml = +m[1];
+  if (ml && n && /cx/.test(s)) ml *= n; // "Pote 1,5lt (cx c/4)" = 6 L
+  return { g, ml, n };
+}
+// Unidade de um valor da ficha: g, ml ou un (porção, colheres, folhas...).
+// Unidades mistas ("porção/g"): número pequeno = porção, grande = gramas.
+function prcTipoUn(u, qtd) {
+  const partes = prcNorm(u).split('/').map(x => x.trim()).filter(Boolean);
+  const temG = partes.includes('g'), temMl = partes.includes('ml');
+  const outro = partes.some(x => x !== 'g' && x !== 'ml');
+  if (!outro && temG) return 'g';
+  if (!outro && temMl) return 'ml';
+  if (temG || temMl) return qtd > 10 ? (temG ? 'g' : 'ml') : 'un';
+  return 'un';
+}
+function prcRendPadrao(id, tipo) {
+  const it = _prc.catMap[id];
+  if (!it) return 1;
+  const r = prcRendCatalogo(it.nome);
+  if (tipo === 'g' && !r.g && !r.ml && /^creme de /.test(prcNorm(it.nome))) return 5000; // caixa de creme = 5 kg (padrão do fechamento)
+  if (tipo === 'g') return r.g || r.ml || null;
+  if (tipo === 'ml') return r.ml || r.g || null;
+  if (r.n) return r.n;
+  return null; // sem "c/N" no nome não dá para saber quantas unidades vêm (maço, bandeja, kg...)
+}
+// Ligações conhecidas (nome da ficha → item da Central), antes da busca por palavras.
+const PRC_LIGACOES = [
+  [/^acai( artesanal|$)|artesanal ou mel/, it => it.id === 'PA88'],
+  [/^acai mel/, it => it.id === 'PA246'],
+  [/^acai zero/, it => /zero/.test(prcNorm(it.nome)) && /pote/.test(prcNorm(it.nome))],
+  [/cupuacu/, it => /creme de cupua/.test(prcNorm(it.nome))],
+  [/tampa bolha/, it => /tampa smo/.test(prcNorm(it.nome))],
+  [/^pesto/, it => /pesto/.test(prcNorm(it.nome))],
+  [/picles de cebola|cebola conserva/, it => /cebola em conserva/.test(prcNorm(it.nome))],
+  [/^file (mignon|grelhado)/, it => /^file ming?non c\//.test(prcNorm(it.nome))],
+  [/tortilha/, it => /disco wrap/.test(prcNorm(it.nome))],
+  [/mostarda/, it => /molho mostarda/.test(prcNorm(it.nome))],
+  [/mussarela/, it => /mussarela/.test(prcNorm(it.nome))],
+  [/^(agua|gelo)/, () => false]
+];
+function prcRendDe(ins, tipo) {
+  const r = !ins.auto && ins.rend && typeof ins.rend === 'object' ? Number(ins.rend[tipo]) : 0;
+  if (r > 0) return r;
+  return ins.id && ins.id !== '__topping' ? prcRendPadrao(ins.id, tipo) : null;
+}
+function prcUnLabel(t) { return t === 'g' ? 'g' : t === 'ml' ? 'ml' : 'un'; }
+
+// Sugestão automática: item da Central com mais palavras em comum com o ingrediente.
+function prcSugerir(nome) {
+  if (/topping/i.test(nome)) return { id: '__topping' };
+  const nn = prcNorm(nome);
+  const lig = PRC_LIGACOES.find(([re]) => re.test(nn));
+  if (lig) {
+    const cands = _prc.cat.filter(lig[1]);
+    const it = cands.find(x => x.disp) || cands[0];
+    return { id: it ? it.id : null };
+  }
+  const tk = prcTokens(nome);
+  if (!tk.length) return { id: null };
+  const casa = (t, c) => c.startsWith(t) || (c.length >= 4 && t.startsWith(c));
+  let best = null;
+  _prc.cat.forEach(it => {
+    // A 1ª palavra do item precisa estar no ingrediente ("Morango" não vira "Creme de Morango").
+    if (!it.tok.length || !tk.some(t => casa(t, it.tok[0]))) return;
+    let sc = 0;
+    tk.forEach(t => { if (it.tok.some(c => casa(t, c))) sc++; });
+    if (!sc) return;
+    const k = sc * 10 + (it.disp ? 3 : 0) + (itemState[it.id]?.venda ? 1 : 0) + sc / Math.max(1, it.tok.length);
+    if (!best || k > best.k) best = { id: it.id, k };
+  });
+  return best ? { id: best.id } : { id: null };
+}
+function prcInsumo(nome) {
+  const salvo = _prc.cfg.insumos[nome];
+  if (salvo) return Object.assign({ auto: false }, salvo);
+  return Object.assign({ auto: true }, prcSugerir(nome));
+}
+// Custo por unidade da ficha (R$/g, R$/ml ou R$/un). null = sem preço.
+function prcCustoUnit(nome, tipo, semTopping) {
+  const ins = prcInsumo(nome);
+  if (ins.id === '__topping') {
+    if (semTopping) return null;
+    const vs = PRC_TOPPINGS.map(n => prcCustoUnit(n, 'g', true)).filter(v => v > 0);
+    if (!vs.length) return null;
+    const porG = vs.reduce((a, b) => a + b, 0) / vs.length;
+    return tipo === 'un' ? porG * 30 : porG; // 1 topping = 30 g
+  }
+  if (ins.id) {
+    const it = _prc.catMap[ins.id];
+    const rend = prcRendDe(ins, tipo);
+    return it && it.preco > 0 && rend > 0 ? it.preco / rend : null;
+  }
+  // Comprado fora: preço por kg (g), por litro (ml) ou por unidade.
+  const p = Number((ins.preco || {})[tipo]) || 0;
+  return p > 0 ? (tipo === 'un' ? p : p / 1000) : null;
+}
+function prcListaInsumos() {
+  const m = {};
+  _prc.fichas.forEach(p => (p.ing || []).forEach(i => {
+    if (!i.n) return;
+    const e = m[i.n] || (m[i.n] = { nome: i.n, tipos: {}, prods: new Set() });
+    (i.v || []).forEach(v => { const q = prcNum(v); if (q > 0) e.tipos[prcTipoUn(i.u, q)] = 1; });
+    e.prods.add(p.name);
+  }));
+  return Object.values(m).map(e => ({ nome: e.nome, tipos: Object.keys(e.tipos).length ? Object.keys(e.tipos) : ['un'], tipo: Object.keys(e.tipos)[0] || 'un', prods: [...e.prods] }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+function prcKey(p, si) { return p.cat + '|' + p.name + '|' + ((p.sizes || [])[si]?.l || si); }
+function prcEmbPadrao(p, si) {
+  if (!['acai', 'smooth'].includes(p.cat)) return [];
+  const m = prcNorm((p.sizes || [])[si]?.l).match(/(\d+)\s*ml/);
+  if (!m) return [];
+  const re = new RegExp('(^|[^0-9])' + m[1] + '\\s*ml');
+  const cands = _prc.cat.filter(it => /^copo/.test(prcNorm(it.nome)) && re.test(prcNorm(it.nome)));
+  const pref = p.cat === 'smooth' ? 'smothie' : 'pap';
+  const c = cands.find(it => prcNorm(it.nome).includes(pref) && it.disp) || cands.find(it => it.disp) || cands[0];
+  return c ? [{ id: c.id, qtd: 1 }] : [];
+}
+function prcEmbalagem(p, si) { const k = prcKey(p, si); return _prc.cfg.emb[k] || prcEmbPadrao(p, si); }
+function prcEmbN(e) { const it = _prc.catMap[e.id]; return Number(e.n) > 0 ? Number(e.n) : (it ? prcRendCatalogo(it.nome).n : null); }
+function prcCusto(p, si) {
+  const linhas = [];
+  let cmv = 0, falta = 0, grupo = null;
+  // Seções "ESCOLHER 1" / "ATÉ 4": o cliente escolhe N opções → N × média das opções.
+  const fecharGrupo = () => {
+    if (!grupo) return;
+    const vs = grupo.itens.filter(x => x.cu != null).map(x => x.tot);
+    if (!vs.length) { if (grupo.itens.length) falta++; grupo = null; return; }
+    const media = vs.reduce((a, b) => a + b, 0) / vs.length;
+    cmv += media * grupo.n;
+    linhas.push({ nome: `${grupo.titulo}: ${grupo.n} × média das opções`, q: grupo.n, tipo: 'un', cu: media, tot: media * grupo.n, resumo: true });
+    grupo = null;
+  };
+  (p.ing || []).forEach(i => {
+    if (i.sec) {
+      fecharGrupo();
+      const m = prcNorm(i.sec).match(/(?:escolher|ate)\s*(\d+)/);
+      if (m) grupo = { n: +m[1], titulo: String(i.sec).split(/[—(]/)[0].trim(), itens: [] };
+      return;
+    }
+    if (!i.n) return;
+    const q = prcNum((i.v || [])[si]);
+    if (q <= 0) return;
+    const tipo = prcTipoUn(i.u, q);
+    const cu = prcCustoUnit(i.n, tipo);
+    const tot = cu == null ? 0 : cu * q;
+    // Várias "Polpa de ..." na mesma ficha (sucos) = sabores: o cliente escolhe 1.
+    if (!grupo && /^polpa/i.test(i.n) && (p.ing || []).filter(x => x.n && /^polpa/i.test(x.n)).length > 1) grupo = { n: 1, titulo: 'Sabor (1 polpa)', itens: [], polpa: true };
+    if (grupo && grupo.polpa && !/^polpa/i.test(i.n)) fecharGrupo();
+    if (grupo) { grupo.itens.push({ cu, tot }); linhas.push({ nome: i.n, q, tipo, cu, tot, opc: true }); return; }
+    if (cu == null) falta++;
+    cmv += tot;
+    linhas.push({ nome: i.n, q, tipo, cu, tot });
+  });
+  fecharGrupo();
+  prcEmbalagem(p, si).forEach(e => {
+    const it = _prc.catMap[e.id];
+    if (!it) return;
+    const n = prcEmbN(e);
+    const q = Number(e.qtd) || 1;
+    if (!n) { falta++; linhas.push({ nome: '📦 ' + it.nome + ' (falta: quantas vêm no pacote?)', q, tipo: 'un', cu: null, tot: 0 }); return; }
+    const tot = it.preco / n * q;
+    cmv += tot;
+    linhas.push({ nome: '📦 ' + it.nome, q, tipo: 'un', cu: it.preco / n, tot });
+  });
+  return { linhas, cmv, falta };
+}
+
+function prcPerfil() { const c = _prc.cfg; return c.perfis.find(x => x.id === c.perfil) || c.perfis[0]; }
+function prcFixoPct() {
+  const pf = prcPerfil();
+  const tot = (pf.fixos || []).reduce((s, f) => s + (Number(f.valor) || 0), 0);
+  return { tot, pct: Number(pf.faturamento) > 0 ? tot / Number(pf.faturamento) * 100 : 0 };
+}
+function prcDed() {
+  const b = _prc.cfg.balcao, d = _prc.cfg.delivery;
+  const comum = (+b.imposto || 0) + (+b.royalties || 0) + (+b.fundo || 0);
+  return { balcao: comum + (+b.cartao || 0) + (+b.outros || 0), delivery: comum + (+d.comissao || 0) + (+d.pagamento || 0) + (+d.outros || 0) };
+}
+function prcPrecoCardapio(p, si) { return prcNum(String((p.sizes || [])[si]?.price || '').replace(/[^\d,.]+/g, ' ').trim().split(/\s+/)[0]); }
+function prcLinha(p, si) {
+  const k = prcKey(p, si), c = prcCusto(p, si), fx = prcFixoPct().pct, ded = prcDed(), alvo = +_prc.cfg.alvo || 0;
+  const sim = _prc.cfg.sim[k] || {};
+  const pc = prcPrecoCardapio(p, si);
+  const pb = sim.b > 0 ? +sim.b : pc;
+  const pd = sim.d > 0 ? +sim.d : +(pb * (1 + (+_prc.cfg.delivery.acrescimo || 0) / 100)).toFixed(2);
+  const cmvD = c.cmv + (+_prc.cfg.delivery.embalagem || 0);
+  const calc = (preco, cmv, dedp) => {
+    const lucro = preco - cmv - preco * (dedp + fx) / 100;
+    const den = 1 - (dedp + fx + alvo) / 100;
+    return { preco, cmv, dedp, lucro, pct: preco > 0 ? lucro / preco * 100 : 0, cmvPct: preco > 0 ? cmv / preco * 100 : 0, sug: den > 0 ? Math.ceil(cmv / den) : null };
+  };
+  return { k, c, pc, b: calc(pb, c.cmv, ded.balcao), d: calc(pd, cmvD, ded.delivery), simB: sim.b > 0, simD: sim.d > 0 };
+}
+function prcCor(pct) { const a = +_prc.cfg.alvo || 0; return pct >= a ? '#2E7D32' : pct >= 0 ? '#E65100' : '#C62828'; }
+
+function prcAba(id) { _prc.aba = id; prcRender(); }
+function prcTrocarPerfil(id) { _prc.cfg.perfil = id; prcRender(); }
+function prcRender() {
+  const el = document.getElementById('precificacaoPainel');
+  if (!el || !_prc.cfg) return;
+  const abas = [['cardapio', '📊 Cardápio'], ['fixos', '🏠 Custos fixos'], ['venda', '🧾 Balcão e Delivery'], ['insumos', '🥄 Insumos'], ['emb', '🥤 Embalagens']];
+  const fx = prcFixoPct(), ded = prcDed(), pf = prcPerfil();
+  _prc.insLista = prcListaInsumos();
+  const semPreco = _prc.insLista.filter(i => i.tipos.some(t => prcCustoUnit(i.nome, t) == null)).length;
+  const chip = 'display:inline-block;background:#F3EAF9;color:#5B2D8E;border-radius:12px;padding:4px 10px;font-size:12px;font-weight:600';
+  let corpo = '';
+  if (_prc.aba === 'fixos') corpo = prcHtmlFixos();
+  else if (_prc.aba === 'venda') corpo = prcHtmlVenda();
+  else if (_prc.aba === 'insumos') corpo = prcHtmlInsumos();
+  else if (_prc.aba === 'emb') corpo = prcHtmlEmb();
+  else corpo = prcHtmlCardapio();
+  el.innerHTML = `
+    <h2 style="margin:0 0 4px">🧮 Precificação do Cardápio</h2>
+    <p class="small" style="margin:0 0 10px">Custo de cada produto = ficha técnica do Manual × preço que a loja paga à Central (já com os reajustes). Mostra quanto sobra no balcão e no delivery e o preço sugerido para o lucro desejado. Mudar preço aqui é só <b>simulação</b>: não altera o cardápio nem o Manual. Alterações só ficam guardadas ao clicar em 💾 Salvar.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <label class="small">Loja (perfil de custos): <select onchange="prcTrocarPerfil(this.value)">${_prc.cfg.perfis.map(x => `<option value="${escHtml(x.id)}" ${x.id === pf.id ? 'selected' : ''}>${escHtml(x.nome)}</option>`).join('')}</select></label>
+      <span style="${chip}">Custos fixos: ${prcPct(fx.pct)} da venda</span>
+      <span style="${chip}">Balcão: ${prcPct(ded.balcao)} de impostos/taxas</span>
+      <span style="${chip}">Delivery: ${prcPct(ded.delivery)} de impostos/taxas</span>
+      <span style="${chip}">Lucro desejado: ${prcPct(_prc.cfg.alvo)}</span>
+      ${!(Number(pf.faturamento) > 0) ? `<span style="${chip};background:#FFF3E0;color:#E65100;cursor:pointer" onclick="prcAba('fixos')">⚠️ Preencha custos fixos e faturamento</span>` : ''}
+      ${semPreco ? `<span style="${chip};background:#FDECEA;color:#C62828;cursor:pointer" onclick="_prc.insFiltro='sem';prcAba('insumos')">⚠️ ${semPreco} insumo(s) sem preço ou rendimento</span>` : ''}
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${abas.map(([id, t]) => `<button class="btn ${_prc.aba === id ? '' : 'btn-secondary'}" style="padding:7px 12px" onclick="prcAba('${id}')">${t}</button>`).join('')}</div>
+    <div>${corpo}</div>`;
+}
+
+function prcHtmlCardapio() {
+  const cats = Object.keys(_prc.cats);
+  const th = 'padding:6px 8px;font-weight:600';
+  let h = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      <select onchange="_prc.catFiltro=this.value;prcRender()"><option value="">Todas as categorias</option>${cats.map(c => `<option value="${escHtml(c)}" ${_prc.catFiltro === c ? 'selected' : ''}>${escHtml(_prc.cats[c].name)}</option>`).join('')}</select>
+      <button class="btn" style="padding:7px 12px" onclick="prcSalvar(['sim'])">💾 Salvar preços simulados</button>
+      <button class="btn btn-secondary" style="padding:7px 12px" onclick="prcLimparSim()">↩️ Voltar aos preços do cardápio</button>
+      <span id="prcMsg" class="small"></span></div>
+    <p class="small">Clique no nome do produto para ver a conta completa. Sobra: <b style="color:#2E7D32">verde</b> = atingiu o lucro desejado · <b style="color:#E65100">laranja</b> = lucro abaixo do desejado · <b style="color:#C62828">vermelho</b> = prejuízo. Preço em <b style="color:#1565C0">azul</b> = simulado.</p>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+    <thead><tr style="background:#5B2D8E;color:#fff"><th style="${th};text-align:left">Produto</th><th style="${th}">Custo (CMV)</th><th style="${th}">Preço balcão</th><th style="${th}">Sobra balcão</th><th style="${th}">Sugerido balcão</th><th style="${th}">Preço delivery</th><th style="${th}">Sobra delivery</th><th style="${th}">Sugerido delivery</th></tr></thead><tbody>`;
+  let catAtual = null;
+  _prc.fichas.forEach((p, pi) => {
+    if (_prc.catFiltro && p.cat !== _prc.catFiltro) return;
+    if (p.cat !== catAtual) { catAtual = p.cat; h += `<tr><td colspan="8" style="background:#F3EAF9;color:#5B2D8E;font-weight:700;padding:6px 8px">${escHtml(_prc.cats[p.cat]?.name || p.cat)}</td></tr>`; }
+    (p.sizes || []).forEach((s, si) => {
+      const L = prcLinha(p, si);
+      const inp = (x, sim, campo) => `<input type="number" step="0.5" min="0" value="${x.preco.toFixed(2)}" onchange="prcSim(${pi},${si},'${campo}',this.value)" style="width:82px;text-align:right;${sim ? 'color:#1565C0;font-weight:700' : ''}">`;
+      const sobra = x => `<b style="color:${prcCor(x.pct)}">${fmtBRL(x.lucro)}</b><br><span class="small" style="color:${prcCor(x.pct)}">${prcPct(x.pct)}</span>`;
+      const sug = x => x.sug == null ? '<span class="small">impossível com esses %</span>' : `${fmtBRL(x.sug)}${x.sug > x.preco ? ' <span style="color:#C62828">▲</span>' : ''}`;
+      h += `<tr style="border-bottom:1px solid #eee">
+        <td style="padding:6px 8px"><a href="javascript:void(0)" onclick="prcToggle(${pi},${si})" style="color:#333;font-weight:600;text-decoration:none">${_prc.abertos[L.k] ? '▾' : '▸'} ${escHtml(p.name)}</a> <span class="small">${escHtml(s.l)}</span>${L.c.falta ? ' <span title="Tem insumo sem preço: o custo está incompleto" style="color:#C62828">⚠️</span>' : ''}</td>
+        <td style="text-align:right;padding:6px 8px">${fmtBRL(L.c.cmv)}<br><span class="small">${prcPct(L.b.cmvPct)} do preço</span></td>
+        <td style="text-align:center;padding:4px">${inp(L.b, L.simB, 'b')}</td>
+        <td style="text-align:right;padding:6px 8px">${sobra(L.b)}</td>
+        <td style="text-align:right;padding:6px 8px">${sug(L.b)}</td>
+        <td style="text-align:center;padding:4px">${inp(L.d, L.simD, 'd')}</td>
+        <td style="text-align:right;padding:6px 8px">${sobra(L.d)}</td>
+        <td style="text-align:right;padding:6px 8px">${sug(L.d)}</td></tr>`;
+      if (_prc.abertos[L.k]) h += `<tr><td colspan="8" style="background:#FAF7FD;padding:10px 14px">${prcHtmlDetalhe(L)}</td></tr>`;
+    });
+  });
+  return h + '</tbody></table></div>';
+}
+function prcFmtCu(cu, tipo) {
+  if (cu == null) return '<span style="color:#C62828;font-weight:600">sem preço</span>';
+  if (tipo === 'g') return fmtBRL(cu * 1000) + '/kg';
+  if (tipo === 'ml') return fmtBRL(cu * 1000) + '/L';
+  return fmtBRL(cu) + '/un';
+}
+function prcHtmlDetalhe(L) {
+  const fx = prcFixoPct().pct;
+  const rows = L.c.linhas.map(l => l.resumo
+    ? `<tr style="font-weight:600"><td style="padding:3px 8px">${escHtml(l.nome)}</td><td style="padding:3px 8px;text-align:right">${l.q}×</td><td style="padding:3px 8px;text-align:right">${fmtBRL(l.cu)} (média)</td><td style="padding:3px 8px;text-align:right">${fmtBRL(l.tot)}</td></tr>`
+    : `<tr style="${l.opc ? 'color:#999' : ''}"><td style="padding:3px 8px">${l.opc ? '&nbsp;&nbsp;↳ opção: ' : ''}${escHtml(l.nome)}</td><td style="padding:3px 8px;text-align:right">${String(+l.q.toFixed(2)).replace('.', ',')} ${prcUnLabel(l.tipo)}</td><td style="padding:3px 8px;text-align:right">${prcFmtCu(l.cu, l.tipo)}</td><td style="padding:3px 8px;text-align:right">${l.opc ? '(' + fmtBRL(l.tot) + ')' : fmtBRL(l.tot)}</td></tr>`).join('');
+  const conta = (lbl, x) => `<div style="margin-top:4px"><b>${lbl}:</b> preço ${fmtBRL(x.preco)} − custo ${fmtBRL(x.cmv)} − impostos/taxas ${prcPct(x.dedp)} (${fmtBRL(x.preco * x.dedp / 100)}) − custos fixos ${prcPct(fx)} (${fmtBRL(x.preco * fx / 100)}) = <b style="color:${prcCor(x.pct)}">sobra ${fmtBRL(x.lucro)} (${prcPct(x.pct)})</b></div>`;
+  const embD = +_prc.cfg.delivery.embalagem || 0;
+  return `<table style="border-collapse:collapse;font-size:12px;margin-bottom:6px"><tr style="color:#888"><td style="padding:3px 8px">Item</td><td style="padding:3px 8px;text-align:right">Qtd</td><td style="padding:3px 8px;text-align:right">Preço da Central</td><td style="padding:3px 8px;text-align:right">Custo</td></tr>${rows}
+    <tr style="border-top:1px solid #ccc"><td colspan="3" style="padding:3px 8px"><b>Custo do produto (CMV)</b></td><td style="padding:3px 8px;text-align:right"><b>${fmtBRL(L.c.cmv)}</b></td></tr></table>
+    ${L.c.falta ? '<div style="color:#C62828;font-size:12px">⚠️ Tem insumo sem preço: o custo está incompleto. Preencha em 🥄 Insumos.</div>' : ''}
+    <div style="font-size:12px">${conta('Balcão', L.b)}${conta('Delivery' + (embD ? ` (custo inclui ${fmtBRL(embD)} de embalagem extra)` : ''), L.d)}</div>`;
+}
+function prcToggle(pi, si) { const k = prcKey(_prc.fichas[pi], si); _prc.abertos[k] = !_prc.abertos[k]; prcRender(); }
+function prcSim(pi, si, campo, v) {
+  const k = prcKey(_prc.fichas[pi], si);
+  const n = prcNum(v);
+  const s = _prc.cfg.sim[k] || (_prc.cfg.sim[k] = {});
+  if (n > 0) s[campo] = +n.toFixed(2); else delete s[campo];
+  if (!s.b && !s.d) delete _prc.cfg.sim[k];
+  prcRender();
+}
+function prcLimparSim() {
+  if (!confirm('Voltar todos os preços para os do cardápio atual (Manual)?\n\nPara apagar também a simulação salva, clique depois em "Salvar preços simulados".')) return;
+  _prc.cfg.sim = {};
+  prcRender();
+}
+
+function prcHtmlFixos() {
+  const pf = prcPerfil(), fx = prcFixoPct();
+  return `<p class="small">Custos fixos do <b>mês</b> da loja. Eles são divididos pelo faturamento médio do mês e o % entra no custo de cada venda (ex.: R$ 15.000 de fixos ÷ R$ 60.000 de faturamento = 25% de cada venda). Taxa da maquininha em % vai em 🧾 Balcão e Delivery; aqui entra só o aluguel fixo delas. Crie um perfil por loja quando os custos forem diferentes.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+      <span class="small" style="align-self:center">Perfil: <b>${escHtml(pf.nome)}</b></span>
+      <button class="btn btn-secondary" style="padding:6px 10px" onclick="prcNovoPerfil()">➕ Novo perfil (loja)</button>
+      <button class="btn btn-secondary" style="padding:6px 10px" onclick="prcRenomearPerfil()">✏️ Renomear</button>
+      ${_prc.cfg.perfis.length > 1 ? '<button class="btn btn-secondary" style="padding:6px 10px" onclick="prcExcluirPerfil()">🗑️ Excluir perfil</button>' : ''}
+    </div>
+    <table style="border-collapse:collapse;font-size:14px">
+    ${(pf.fixos || []).map((f, i) => `<tr><td style="padding:3px"><input value="${escHtml(f.nome)}" onchange="prcPerfil().fixos[${i}].nome=this.value" style="width:260px"></td><td style="padding:3px;white-space:nowrap">R$ <input type="number" step="0.01" min="0" value="${+f.valor || 0}" onchange="prcPerfil().fixos[${i}].valor=prcNum(this.value);prcRender()" style="width:120px;text-align:right"></td><td><button class="btn btn-secondary" style="padding:2px 8px" title="Remover linha" onclick="prcPerfil().fixos.splice(${i},1);prcRender()">✕</button></td></tr>`).join('')}
+    <tr><td colspan="3" style="padding:3px"><button class="btn btn-secondary" style="padding:4px 10px" onclick="prcPerfil().fixos.push({nome:'',valor:0});prcRender()">➕ Linha</button></td></tr>
+    <tr style="border-top:2px solid #5B2D8E"><td style="padding:6px"><b>Total de custos fixos do mês</b></td><td style="padding:6px"><b>${fmtBRL(fx.tot)}</b></td><td></td></tr>
+    <tr><td style="padding:6px"><b>Faturamento médio do mês</b></td><td style="padding:3px;white-space:nowrap">R$ <input type="number" step="100" min="0" value="${+pf.faturamento || 0}" onchange="prcPerfil().faturamento=prcNum(this.value);prcRender()" style="width:120px;text-align:right"></td><td></td></tr>
+    <tr><td style="padding:6px"><b>Custos fixos sobre cada venda</b></td><td style="padding:6px"><b>${prcPct(fx.pct)}</b></td><td></td></tr>
+    </table>
+    <div style="margin-top:12px"><button class="btn" onclick="prcSalvar(['perfis','perfil'])">💾 Salvar custos fixos</button> <span id="prcMsg" class="small"></span></div>`;
+}
+function prcNovoPerfil() {
+  const nome = prompt('Nome do perfil (ex.: SETÚBAL, CARUARU, Loja de shopping):');
+  if (!nome || !nome.trim()) return;
+  const base = prcPerfil();
+  const id = 'p' + Date.now();
+  _prc.cfg.perfis.push({ id, nome: nome.trim(), faturamento: Number(base.faturamento) || 0, fixos: JSON.parse(JSON.stringify(base.fixos || [])) });
+  _prc.cfg.perfil = id;
+  prcRender();
+}
+function prcRenomearPerfil() { const pf = prcPerfil(); const n = prompt('Novo nome do perfil:', pf.nome); if (n && n.trim()) { pf.nome = n.trim(); prcRender(); } }
+function prcExcluirPerfil() {
+  const pf = prcPerfil();
+  if (_prc.cfg.perfis.length < 2 || !confirm(`Excluir o perfil "${pf.nome}"?\n\nSó vale depois de clicar em Salvar custos fixos.`)) return;
+  _prc.cfg.perfis = _prc.cfg.perfis.filter(x => x !== pf);
+  _prc.cfg.perfil = _prc.cfg.perfis[0].id;
+  prcRender();
+}
+
+function prcHtmlVenda() {
+  const linha = (sec, k, lbl, dica, rs) => `<tr><td style="padding:6px 8px">${lbl}${dica ? `<div class="small">${dica}</div>` : ''}</td><td style="padding:6px 8px;white-space:nowrap">${rs ? 'R$ ' : ''}<input type="number" step="0.1" min="0" value="${+_prc.cfg[sec][k] || 0}" onchange="_prc.cfg.${sec}.${k}=prcNum(this.value);prcRender()" style="width:90px;text-align:right">${rs ? '' : ' %'}</td></tr>`;
+  const ded = prcDed();
+  return `<p class="small">Percentuais sobre o preço de venda. Imposto, royalties e fundo de marketing valem nos dois canais.</p>
+    <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+    <div style="border:1px solid #E0D4EC;border-radius:10px;padding:10px;min-width:300px"><h3 style="margin:0 0 6px">🧾 Venda no balcão</h3><table style="border-collapse:collapse;font-size:14px">
+      ${linha('balcao', 'imposto', 'Imposto sobre a venda', 'Simples Nacional da loja (alíquota efetiva)')}
+      ${linha('balcao', 'cartao', 'Taxa das maquininhas', 'média de débito, crédito e Pix juntos')}
+      ${linha('balcao', 'royalties', 'Royalties', '')}
+      ${linha('balcao', 'fundo', 'Fundo de marketing', '')}
+      ${linha('balcao', 'outros', 'Outros % sobre a venda', '')}
+      <tr style="border-top:2px solid #5B2D8E"><td style="padding:6px 8px"><b>Total no balcão</b></td><td style="padding:6px 8px"><b>${prcPct(ded.balcao)}</b></td></tr></table></div>
+    <div style="border:1px solid #E0D4EC;border-radius:10px;padding:10px;min-width:300px"><h3 style="margin:0 0 6px">🛵 Delivery (iFood, 99Food...)</h3><table style="border-collapse:collapse;font-size:14px">
+      ${linha('delivery', 'comissao', 'Comissão da plataforma', 'iFood plano Básico 12% · plano Entrega 23%')}
+      ${linha('delivery', 'pagamento', 'Taxa do pagamento online', 'iFood cobra cerca de 3,2%')}
+      ${linha('delivery', 'outros', 'Outros % (promoções, cupons...)', '')}
+      ${linha('delivery', 'embalagem', 'Embalagem extra por item', 'saco kraft, lacre, isopor... (R$ por item)', true)}
+      ${linha('delivery', 'acrescimo', 'Preço no delivery = balcão +', 'use 0 se o preço no app é igual ao do balcão; dá para mudar item a item no 📊 Cardápio')}
+      <tr style="border-top:2px solid #5B2D8E"><td style="padding:6px 8px"><b>Total no delivery</b><div class="small">imposto + royalties + fundo + comissão + pagamento + outros</div></td><td style="padding:6px 8px"><b>${prcPct(ded.delivery)}</b></td></tr></table></div>
+    <div style="border:1px solid #E0D4EC;border-radius:10px;padding:10px;min-width:260px"><h3 style="margin:0 0 6px">🎯 Lucro desejado</h3><table style="border-collapse:collapse;font-size:14px">
+      <tr><td style="padding:6px 8px">Lucro líquido por produto<div class="small">base do preço sugerido</div></td><td style="padding:6px 8px;white-space:nowrap"><input type="number" step="0.5" min="0" value="${+_prc.cfg.alvo || 0}" onchange="_prc.cfg.alvo=prcNum(this.value);prcRender()" style="width:90px;text-align:right"> %</td></tr></table>
+      <p class="small" style="margin:8px 0 0">Preço sugerido = custo ÷ (1 − impostos/taxas − custos fixos − lucro desejado).</p></div>
+    </div>
+    <div style="margin-top:12px"><button class="btn" onclick="prcSalvar(['balcao','delivery','alvo'])">💾 Salvar</button> <span id="prcMsg" class="small"></span></div>`;
+}
+
+function prcHtmlInsumos() {
+  const lista = _prc.insLista;
+  const dl = `<datalist id="prcDL"><option value="Comprado fora (preço manual)"><option value="Média dos toppings">${_prc.cat.map(it => `<option value="${escHtml(it.nome)} [${escHtml(it.id)}]">`).join('')}</datalist>`;
+  let n = 0;
+  const rows = lista.map((ins, i) => {
+    const s = prcInsumo(ins.nome), tipo = ins.tipo;
+    const cus = ins.tipos.map(t => prcCustoUnit(ins.nome, t));
+    const falta = cus.some(c => c == null);
+    if (_prc.insFiltro === 'sem' && !falta) return '';
+    if (_prc.insFiltro === 'auto' && !s.auto) return '';
+    n++;
+    const it = s.id && s.id !== '__topping' ? _prc.catMap[s.id] : null;
+    const txt = s.id === '__topping' ? 'Média dos toppings' : it ? `${it.nome} [${it.id}]` : 'Comprado fora (preço manual)';
+    let preco, rend;
+    const porTipo = { g: 'kg', ml: 'litro', un: 'unidade' };
+    if (s.id === '__topping') { preco = '<span class="small">média de leite em pó, leite condensado, granola e paçoca (1 topping = 30 g)</span>'; rend = '—'; }
+    else if (it) {
+      preco = fmtBRL(it.preco);
+      rend = ins.tipos.map(t => { const r = prcRendDe(s, t); return `<div><input type="number" step="any" min="0" value="${r > 0 ? r : ''}" placeholder="?" onchange="prcInsRend(${i},'${t}',this.value)" style="width:80px;text-align:right;${r > 0 ? '' : 'border-color:#C62828'}"> ${prcUnLabel(t)}</div>`; }).join('');
+    } else {
+      preco = ins.tipos.map(t => `<div>R$ <input type="number" step="0.01" min="0" value="${Number((s.preco || {})[t]) || ''}" placeholder="0,00" onchange="prcInsPreco(${i},'${t}',this.value)" style="width:80px;text-align:right"> /${porTipo[t]}</div>`).join('');
+      rend = '<span class="small">—</span>';
+    }
+    const semRend = it && ins.tipos.some(t => !(prcRendDe(s, t) > 0));
+    const st = semRend ? '<span style="color:#C62828">❓ falta o rendimento</span>' : falta ? '<span style="color:#C62828">❌ falta o preço</span>' : s.auto ? `<span style="color:#E65100">🤖 sugestão</span> <button class="btn btn-secondary" style="padding:2px 8px" onclick="prcInsOk(${i})">✔ Confirmar</button>` : '<span style="color:#2E7D32">✅ conferido</span>';
+    return `<tr style="border-bottom:1px solid #eee${falta ? ';background:#FFF5F5' : ''}">
+      <td style="padding:5px 8px"><b>${escHtml(ins.nome)}</b><div class="small" title="${escHtml(ins.prods.join(', '))}">${ins.prods.length} produto(s) · usa ${ins.tipos.map(prcUnLabel).join(' e ')}</div></td>
+      <td style="padding:5px 8px"><input list="prcDL" value="${escHtml(txt)}" onfocus="this.select()" onchange="prcInsItem(${i},this.value)" style="width:300px"></td>
+      <td style="padding:5px 8px;text-align:right;white-space:nowrap">${preco}</td>
+      <td style="padding:5px 8px;white-space:nowrap">${rend}</td>
+      <td style="padding:5px 8px;text-align:right;white-space:nowrap">${ins.tipos.map((t, j) => prcFmtCu(cus[j], t)).join('<br>')}</td>
+      <td style="padding:5px 8px;white-space:nowrap">${st}</td></tr>`;
+  }).join('');
+  return `${dl}<p class="small">Cada ingrediente das fichas técnicas ligado a um item da Central (o preço é o que a loja paga) ou, se a loja compra fora (hortifruti, gelo...), com o preço por kg, litro ou unidade. <b>Rende</b> = quanto 1 unidade do item da Central dá na unidade da ficha (ex.: caixa de açaí de 8 kg = 8000 g; polpa c/10 = 10 un). Quando o nome do item não diz o peso (ex.: Creme de Morango), o sistema não chuta: preencha o rendimento (campo em vermelho). As ligações 🤖 foram sugeridas pelo nome: confira e clique em ✔ Confirmar.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      <select onchange="_prc.insFiltro=this.value;prcRender()"><option value="">Todos (${lista.length})</option><option value="sem" ${_prc.insFiltro === 'sem' ? 'selected' : ''}>Só sem preço</option><option value="auto" ${_prc.insFiltro === 'auto' ? 'selected' : ''}>Só sugestões 🤖</option></select>
+      <button class="btn" style="padding:7px 12px" onclick="prcSalvar(['insumos'])">💾 Salvar insumos</button>
+      <button class="btn btn-secondary" style="padding:7px 12px" onclick="prcConfirmarTodas()">✔ Confirmar todas as sugestões da tela</button>
+      <span id="prcMsg" class="small"></span></div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
+    <thead><tr style="background:#5B2D8E;color:#fff"><th style="padding:6px 8px;text-align:left">Ingrediente da ficha</th><th style="padding:6px 8px;text-align:left">Item da Central</th><th style="padding:6px 8px">Preço</th><th style="padding:6px 8px">Rende</th><th style="padding:6px 8px">Custo</th><th style="padding:6px 8px"></th></tr></thead>
+    <tbody>${rows || `<tr><td colspan="6" style="padding:10px" class="small">Nada neste filtro.</td></tr>`}</tbody></table></div>`;
+}
+function prcInsGarantir(i) {
+  const ins = _prc.insLista[i];
+  const c = _prc.cfg.insumos;
+  if (!c[ins.nome]) {
+    const s = prcSugerir(ins.nome);
+    c[ins.nome] = { id: s.id, rend: prcRendsPadrao(s.id, ins.tipos), preco: {} };
+  }
+  if (!c[ins.nome].rend || typeof c[ins.nome].rend !== 'object') c[ins.nome].rend = {};
+  if (!c[ins.nome].preco || typeof c[ins.nome].preco !== 'object') c[ins.nome].preco = {};
+  return c[ins.nome];
+}
+function prcRendsPadrao(id, tipos) {
+  const r = {};
+  if (id && id !== '__topping') tipos.forEach(t => { const v = prcRendPadrao(id, t); if (v > 0) r[t] = v; });
+  return r;
+}
+function prcInsItem(i, v) {
+  const e = prcInsGarantir(i), ins = _prc.insLista[i];
+  v = String(v || '').trim();
+  if (/^m[eé]dia dos toppings/i.test(v)) { e.id = '__topping'; e.rend = {}; }
+  else {
+    const m = v.match(/\[([^\]]+)\]\s*$/);
+    if (m && _prc.catMap[m[1]]) { e.id = m[1]; e.rend = prcRendsPadrao(e.id, ins.tipos); }
+    else { e.id = null; e.rend = {}; }
+  }
+  prcRender();
+}
+function prcInsPreco(i, t, v) { prcInsGarantir(i).preco[t] = prcNum(v); prcRender(); }
+function prcInsRend(i, t, v) { prcInsGarantir(i).rend[t] = prcNum(v); prcRender(); }
+function prcInsOk(i) { prcInsGarantir(i); prcRender(); }
+function prcConfirmarTodas() {
+  _prc.insLista.forEach((ins, i) => {
+    if (_prc.insFiltro === 'sem' && !ins.tipos.some(t => prcCustoUnit(ins.nome, t) == null)) return;
+    if (prcInsumo(ins.nome).auto) prcInsGarantir(i);
+  });
+  prcRender();
+}
+
+function prcHtmlEmb() {
+  const dl = `<datalist id="prcDLE">${_prc.cat.map(it => `<option value="${escHtml(it.nome)} [${escHtml(it.id)}]">`).join('')}</datalist>`;
+  let rows = '';
+  _prc.fichas.forEach((p, pi) => (p.sizes || []).forEach((s, si) => {
+    const k = prcKey(p, si), itens = prcEmbalagem(p, si), auto = !_prc.cfg.emb[k];
+    const custo = itens.reduce((t, e) => { const it = _prc.catMap[e.id], n = prcEmbN(e); return t + (it && n ? it.preco / n * (Number(e.qtd) || 1) : 0); }, 0);
+    rows += `<tr style="border-bottom:1px solid #eee"><td style="padding:5px 8px"><b>${escHtml(p.name)}</b> <span class="small">${escHtml(s.l)}</span>${auto && itens.length ? ' <span class="small" style="color:#E65100">🤖</span>' : ''}<div class="small">${escHtml(p.pack || '')}</div></td>
+      <td style="padding:5px 8px">${itens.map((e, j) => { const it = _prc.catMap[e.id]; return `<div style="margin:2px 0"><input list="prcDLE" value="${it ? escHtml(it.nome + ' [' + it.id + ']') : ''}" onfocus="this.select()" onchange="prcEmbItem(${pi},${si},${j},this.value)" style="width:280px"> × <input type="number" step="1" min="0" value="${Number(e.qtd) || 1}" onchange="prcEmbQtd(${pi},${si},${j},this.value)" style="width:55px;text-align:right"> <span class="small">· pacote c/</span> <input type="number" step="1" min="0" value="${prcEmbN(e) || ''}" placeholder="?" title="Quantas unidades vêm no pacote da Central" onchange="prcEmbPacote(${pi},${si},${j},this.value)" style="width:60px;text-align:right;${prcEmbN(e) ? '' : 'border-color:#C62828'}"> <button class="btn btn-secondary" style="padding:2px 8px" onclick="prcEmbDel(${pi},${si},${j})">✕</button></div>`; }).join('')}
+        <button class="btn btn-secondary" style="padding:2px 10px;margin-top:2px" onclick="prcEmbAdd(${pi},${si})">➕ Item</button></td>
+      <td style="padding:5px 8px;text-align:right">${fmtBRL(custo)}</td></tr>`;
+  }));
+  return `${dl}<p class="small">Embalagem de cada produto no balcão (copo, tampa, bowl, papel...). Colher, canudo e tampa bolha que já estão na ficha técnica <b>não</b> precisam ser repetidos aqui. O custo por unidade divide o preço do pacote pela quantidade que vem nele (ex.: copo c/37); quando o nome não diz, preencha "pacote c/" (campo em vermelho). 🤖 = copo sugerido pelo tamanho. A embalagem extra do delivery fica em 🧾 Balcão e Delivery.</p>
+    <div style="margin-bottom:8px"><button class="btn" style="padding:7px 12px" onclick="prcSalvar(['emb'])">💾 Salvar embalagens</button> <span id="prcMsg" class="small"></span></div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:#5B2D8E;color:#fff"><th style="padding:6px 8px;text-align:left">Produto</th><th style="padding:6px 8px;text-align:left">Embalagem (item da Central × quantidade)</th><th style="padding:6px 8px">Custo</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function prcEmbGarantir(pi, si) {
+  const p = _prc.fichas[pi], k = prcKey(p, si);
+  if (!_prc.cfg.emb[k]) _prc.cfg.emb[k] = prcEmbPadrao(p, si).map(e => ({ id: e.id, qtd: e.qtd }));
+  return _prc.cfg.emb[k];
+}
+function prcEmbItem(pi, si, j, v) {
+  const l = prcEmbGarantir(pi, si);
+  const m = String(v || '').match(/\[([^\]]+)\]\s*$/);
+  if (m && _prc.catMap[m[1]]) l[j].id = m[1]; else alert('Escolha um item da lista (nome [código]).');
+  prcRender();
+}
+function prcEmbQtd(pi, si, j, v) { prcEmbGarantir(pi, si)[j].qtd = prcNum(v) || 1; prcRender(); }
+function prcEmbPacote(pi, si, j, v) { prcEmbGarantir(pi, si)[j].n = prcNum(v) || null; prcRender(); }
+function prcEmbDel(pi, si, j) { prcEmbGarantir(pi, si).splice(j, 1); prcRender(); }
+function prcEmbAdd(pi, si) {
+  const l = prcEmbGarantir(pi, si);
+  const primeiro = _prc.cat.find(it => /^copo/.test(prcNorm(it.nome))) || _prc.cat[0];
+  l.push({ id: primeiro.id, qtd: 1 });
+  prcRender();
+}
+
+// Grava só as seções pedidas, em transação (não apaga o que outra aba salvou em outra seção).
+async function prcSalvar(secoes) {
+  const msg = document.getElementById('prcMsg');
+  if (msg) { msg.style.color = '#555'; msg.textContent = 'Salvando...'; }
+  try {
+    const ref = _col.doc(toDocId(PRC_DOC));
+    await _db.runTransaction(async tx => {
+      const s = await tx.get(ref);
+      const atual = s.exists ? (parseValue(s.data().value) || {}) : {};
+      secoes.forEach(k => { atual[k] = JSON.parse(JSON.stringify(_prc.cfg[k])); });
+      atual.rev = (Number(atual.rev) || 0) + 1;
+      atual.atualizadoEm = new Date().toISOString();
+      atual.atualizadoPor = currentUser || 'admin';
+      tx.set(ref, { value: JSON.stringify(atual), originalKey: PRC_DOC, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    });
+    try { registrarLog('precificacao', `🧮 Precificação do cardápio salva (${secoes.join(', ')})`, currentUser); } catch (e) {}
+    if (msg) { msg.style.color = '#2E7D32'; msg.textContent = '✅ Salvo.'; }
+  } catch (e) {
+    if (msg) { msg.style.color = '#C62828'; msg.textContent = 'Não foi possível salvar: ' + e.message; }
+    else alert('Não foi possível salvar: ' + e.message);
+  }
+}
+
 // Página manual/ (senha por loja, hash em acaise_manual/acessos): avisos, checklist do dia, fichas, regras,
 // agenda e "sobre". Conteúdo fixo em manual/conteudo.js (também lido aqui).
 // Banco: coleção SEPARADA 'acaise_manual':
