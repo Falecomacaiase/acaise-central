@@ -89,6 +89,8 @@
   .tabs-lateral .tab-btn { width:100%; justify-content:flex-start; text-align:left; white-space:normal; line-height:1.25; border-radius:10px; background:transparent; border-color:transparent; padding:12px 12px; font-size:14.5px; color:#3D1F61; }
   .tabs-lateral .tab-btn:hover { background:#F5F0FB; }
   .tabs-lateral .tab-btn.active { background:#5B2D8E; border-color:#5B2D8E; color:#fff; }
+  .tabs-lateral .nav-sub { width:100%; border-left:3px solid #E6DCF3; margin:0 0 4px 10px; padding-left:4px; box-sizing:border-box; }
+  .tabs-lateral .nav-sub .tab-btn { font-size:13.5px; padding:10px 12px; }
   .tabs-lateral .tab-badge { margin-left:auto; }
   .admin-titulo { margin:0 0 14px; font-size:20px; color:#3D1F61; }
   /* Gestão de Itens — edição na linha */
@@ -395,19 +397,24 @@
       <button class="tab-btn" id="tabBtnItens" onclick="switchAdminTab('itens')">⚙️ Gestão de Itens</button>
       <button class="tab-btn" id="tabBtnCadastros" onclick="switchAdminTab('cadastros')">📝 Cadastros</button>
       <button class="tab-btn" id="tabBtnRelatorios" onclick="switchAdminTab('relatorios')">📊 Relatórios</button>
-      <button class="tab-btn" id="tabBtnBoletos" onclick="switchAdminTab('boletos')">🔒 Bloqueio de Pedidos</button>
       <button class="tab-btn" id="tabBtnProducao" onclick="switchAdminTab('producao')">🏭 Produção</button>
       <button class="tab-btn" id="tabBtnCompras" onclick="switchAdminTab('compras')">🛒 Lista de Compras</button>
-      <button class="tab-btn" id="tabBtnLog" onclick="switchAdminTab('log')">📋 Log</button>
       <button class="tab-btn" id="tabBtnNotas" onclick="switchAdminTab('notas')">📄 Notas e Boletos</button>
       <button class="tab-btn" id="tabBtnEstoqueLojas" onclick="switchAdminTab('estoquelojas')">📦 Estoque Real das Lojas</button>
-      <button class="tab-btn" id="tabBtnFechamentos" onclick="switchAdminTab('fechamentos')">🏪 Acompanhamento Loja Boa Viagem</button>
-      <button class="tab-btn" id="tabBtnMargens" onclick="switchAdminTab('margens')">💹 Margem do Galpão</button>
-      <button class="tab-btn" id="tabBtnPrecificacao" onclick="switchAdminTab('precificacao')">🧮 Precificação do Cardápio</button>
-      <button class="tab-btn" id="tabBtnSupervisoes" onclick="switchAdminTab('supervisoes')">🔍 Supervisões</button>
       <button class="tab-btn" id="tabBtnAgenda" onclick="switchAdminTab('agenda')">📅 Agenda</button>
       <button class="tab-btn" id="tabBtnManual" onclick="switchAdminTab('manual')">📘 Manual do Colaborador</button>
-      <button class="tab-btn" id="tabBtnMesas" onclick="switchAdminTab('mesas')">🍽️ Pedidos na Mesa</button>
+      <!-- Pedidos na Mesa: oculto por enquanto (Borja, 21/12 — não vai começar já) -->
+      <button class="tab-btn" id="tabBtnMesas" onclick="switchAdminTab('mesas')" style="display:none">🍽️ Pedidos na Mesa</button>
+      <!-- 👑 Gestão Sócios: grupo que abre/fecha (só sócios). O colaborador vê só Supervisões, solta no menu. -->
+      <button class="tab-btn nav-grupo" id="navGrupoGestao" onclick="alternarGrupoGestao()" style="display:none">👑 Gestão Sócios <span id="navGrupoGestaoSeta" style="margin-left:auto">▸</span></button>
+      <div id="navGestaoItens" class="nav-sub" style="display:none">
+        <button class="tab-btn" id="tabBtnSupervisoes" onclick="switchAdminTab('supervisoes')">🔍 Supervisões</button>
+        <button class="tab-btn" id="tabBtnMargens" onclick="switchAdminTab('margens')">💹 Margem do Galpão</button>
+        <button class="tab-btn" id="tabBtnFechamentos" onclick="switchAdminTab('fechamentos')">🏪 Acompanhamento Boa Viagem</button>
+        <button class="tab-btn" id="tabBtnPrecificacao" onclick="switchAdminTab('precificacao')">🧮 Precificação Cardápio</button>
+        <button class="tab-btn" id="tabBtnBoletos" onclick="switchAdminTab('boletos')">🔒 Bloqueio de Pedidos</button>
+      </div>
+      <button class="tab-btn" id="tabBtnLog" onclick="switchAdminTab('log')">📋 Log</button>
     </div>
     </nav>
 
@@ -1079,7 +1086,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.21-2";
+const APP_VERSION = "2026.12.21-3";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1256,7 +1263,7 @@ const SENHA_MASTER_HASH = 'b01fe05940a1eb5a2b18ab988a71aae254bdaaca8f1a9ac186928
 // O PIN fica só como hash no documento 'acessoSocios' do banco (não no código
 // público) e é um só para todos os sócios. É uma barreira para a equipe, não
 // proteção contra quem tem conhecimento técnico (a regra do Firestore é aberta).
-const ABAS_SO_SOCIOS = ['cadastros', 'boletos', 'precificacao'];
+const ABAS_SO_SOCIOS = ['cadastros', 'boletos', 'precificacao', 'margens', 'fechamentos'];
 let _funcaoAdmin = null; // 'socio' | 'colab'
 
 async function pinSociosHash() {
@@ -1271,6 +1278,7 @@ function aplicarFuncaoAdmin(persistir = true) {
     const aba = document.getElementById('tab' + t.charAt(0).toUpperCase() + t.slice(1));
     if (!socio && aba && !aba.classList.contains('hidden')) switchAdminTab('pedidos');
   });
+  organizarGrupoGestao();
   const b = document.getElementById('funcaoBtn');
   if (b) {
     b.style.display = currentRole === 'admin' ? '' : 'none';
@@ -3909,6 +3917,32 @@ function fecharMenuAdmin() { document.body.classList.remove('menu-aberto'); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') fecharMenuAdmin(); });
 
 // Título no topo do painel = nome da aba aberta (sem o contador de notas)
+// 👑 Gestão Sócios (menu lateral): sócio vê o grupo com Supervisões, Margem do Galpão,
+// Acompanhamento Boa Viagem, Precificação e Bloqueio de Pedidos. O colaborador não vê o
+// grupo, só Supervisões solta no menu (o supervisor entra como colaborador).
+let _grupoGestaoAberto = false;
+function organizarGrupoGestao() {
+  const socio = _funcaoAdmin === 'socio';
+  const grupo = document.getElementById('navGrupoGestao'), itens = document.getElementById('navGestaoItens');
+  const sup = document.getElementById('tabBtnSupervisoes');
+  if (!grupo || !itens || !sup) return;
+  grupo.style.display = socio ? '' : 'none';
+  if (socio) { if (sup.parentNode !== itens) itens.insertBefore(sup, itens.firstChild); }
+  else if (sup.parentNode === itens) grupo.parentNode.insertBefore(sup, grupo);
+  if (socio && itens.querySelector('.tab-btn.active')) _grupoGestaoAberto = true;
+  itens.style.display = socio && _grupoGestaoAberto ? '' : 'none';
+  atualizarSeloGrupoGestao();
+}
+function alternarGrupoGestao() { _grupoGestaoAberto = !_grupoGestaoAberto; organizarGrupoGestao(); }
+// Seta + 🔔 no título do grupo quando há preço esperando aprovação (Margem do Galpão).
+function atualizarSeloGrupoGestao() {
+  const seta = document.getElementById('navGrupoGestaoSeta');
+  if (!seta) return;
+  const m = document.getElementById('tabBtnMargens');
+  const alerta = m && /🔔/.test(m.textContent);
+  seta.textContent = (alerta ? '🔔 ' : '') + (_grupoGestaoAberto ? '▾' : '▸');
+}
+
 function atualizarTituloAbaAdmin() {
   const ativo = document.querySelector('#adminNav .tab-btn.active');
   const titulo = document.getElementById('adminTituloAba');
@@ -3932,6 +3966,7 @@ function switchAdminTab(tab) {
     if(btn) btn.classList.toggle('active', tab === t.toLowerCase());
   });
   atualizarTituloAbaAdmin();
+  organizarGrupoGestao();
   fecharMenuAdmin();
   window.scrollTo(0, 0);
   if (tab === 'entradas') { iniciarEntradas(); }
@@ -11535,6 +11570,7 @@ async function carregarPrecosPendentes() {
   const b = document.getElementById('tabBtnMargens');
   const n = Object.keys(_precosPendentes).length;
   if (b) b.textContent = '💹 Margem do Galpão' + (n ? ` (🔔 ${n})` : '');
+  try { atualizarSeloGrupoGestao(); } catch(e) {}
   return _precosPendentes;
 }
 function htmlPrecosPendentes() {
