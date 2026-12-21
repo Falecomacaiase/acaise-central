@@ -554,6 +554,7 @@
         <label>Filtrar por categoria</label>
         <select id="filtroCategoria" onchange="renderGestaoItens()"></select>
       </div>
+      <button class="btn btn-secondary" id="btnOrgCat" onclick="abrirOrganizarCategorias()" style="margin-bottom:12px;background:#EDE7F6;border:1px solid #B39DDB">🗂️ Organizar categorias</button>
       <details style="margin-bottom:12px"><summary class="small" style="cursor:pointer;font-weight:600;color:#5B2D8E;padding:6px 0">⚙️ Ações em massa (reativar, restringir, resetar, exportar/importar)</summary>
       <div style="display:flex;gap:8px;margin:8px 0 4px;flex-wrap:wrap">
         <button class="btn btn-secondary" onclick="reativarTodosItens()">✅ Reativar todos os itens</button>
@@ -1086,7 +1087,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.21-4";
+const APP_VERSION = "2026.12.21-5";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1471,6 +1472,56 @@ async function senhaConfere(unidade, senha) {
 
 // Catálogo de exemplo — estrutura de 7 categorias (substituir pelos 123 itens reais)
 const CATALOGO = {"Produtos Acabados": [{"id": "PA86", "cod": 86, "nome": "Açaí Art 07Kg", "preco": 182.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 9.1}, {"id": "PA88", "cod": 88, "nome": "Açaí Art 08Kg", "preco": 208.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 2.9}, {"id": "PA245", "cod": 245, "nome": "Açaí Art 10Kg", "preco": 230.4, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 85.8}, {"id": "PA89", "cod": 89, "nome": "Açaí Mel 07Kg", "preco": 161.28, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 3.3}, {"id": "PA246", "cod": 246, "nome": "Açaí Mel 08Kg", "preco": 184.32, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 31.6}, {"id": "PA91", "cod": 91, "nome": "Açaí Mel 10Kg", "preco": 230.4, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 0.3}, {"id": "PA92", "cod": 92, "nome": "Açaí Puro Barra", "preco": 115.0, "estoqueCentral": 0, "fornecedor": "Ultra", "estoqueMin": 8.1},{"id": "PA96", "cod": 96, "nome": "Açaí Pote 1,5lt (cx c/4)", "preco": 112.0, "estoqueCentral": 0, "fornecedor": "Ultra", "estoqueMin": 167.6}, {"id": "PA97", "cod": 97, "nome": "Açaí Pote 1,5lt Nuts (cx c/4)", "preco": 120.0, "estoqueCentral": 0, "fornecedor": "Ultra", "estoqueMin": 30.7}, {"id": "PA93", "cod": 93, "nome": "Polpa Açaí 10X100g", "preco": 31.0, "estoqueCentral": 0, "fornecedor": "Casa do Açaí", "estoqueMin": 15.6}, {"id": "PA94", "cod": 94, "nome": "Polpa Açaí 4X100g", "preco": 12.0, "estoqueCentral": 0, "fornecedor": "Oca do Açaí", "estoqueMin": 4.4}, {"id": "PA196", "cod": 196, "nome": "Polpa Coco Power c/10", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "CDA Alimentos", "estoqueMin": 0.3}, {"id": "PA205", "cod": 205, "nome": "Polpa de Cajá c/10", "preco": 24.0, "estoqueCentral": 0, "fornecedor": "CDA Alimentos", "estoqueMin": 1.2}, {"id": "PA206", "cod": 206, "nome": "Polpa de Acerola c/10", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "CDA Alimentos", "estoqueMin": 0.9}, {"id": "PA207", "cod": 207, "nome": "Polpa de Goiaba c/10", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "CDA Alimentos", "estoqueMin": 0.5}, {"id": "PA208", "cod": 208, "nome": "Polpa de Manga c/10", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "CDA Alimentos", "estoqueMin": 0.9}, {"id": "PA209", "cod": 209, "nome": "Polpa de Uva c/10", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "CDA Alimentos", "estoqueMin": 0.4}, {"id": "PA95", "cod": 95, "nome": "Creme de Cupuaçú 5Lt", "preco": 80.0, "estoqueCentral": 0, "fornecedor": "Oca do Açaí", "estoqueMin": 6.9}, {"id": "PA262", "cod": 262, "nome": "Creme de Morango", "preco": 80.0, "estoqueCentral": 0, "fornecedor": "Ultra", "estoqueMin": 2.7}, {"id": "PA263", "cod": 263, "nome": "Creme de Ninho", "preco": 80.0, "estoqueCentral": 0, "fornecedor": "Ultra", "estoqueMin": 3.8}, {"id": "PA264", "cod": 264, "nome": "Creme de Paçoca", "preco": 80.0, "estoqueCentral": 0, "fornecedor": "Ultra", "estoqueMin": 1.5}, {"id": "PA265", "cod": 265, "nome": "Creme de Tapioca", "preco": 80.0, "estoqueCentral": 0, "fornecedor": "Ultra", "estoqueMin": 0.9}, {"id": "PA98", "cod": 98, "nome": "Picolé c/24", "preco": 120.0, "estoqueCentral": 0, "fornecedor": "Ultra", "estoqueMin": 1.9}, {"id": "PA192", "cod": 192, "nome": "Barrinhas Vitanuts c/12", "preco": 114.0, "estoqueCentral": 0, "fornecedor": "Vitanuts", "estoqueMin": 1.6}], "Proteínas e Molhos": [{"id": "PROD213", "cod": 213, "nome": "Barbecue", "preco": 18.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.6}, {"id": "PROD259", "cod": 259, "nome": "Camarão Porção c/05", "preco": 35.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 1.9}, {"id": "PROD270", "cod": 270, "nome": "Carne Desfiada 100g c/05", "preco": 26.45, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 5.1}, {"id": "PROD285", "cod": 285, "nome": "Carne Grelhada 100g c/05", "preco": 38.8, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 1.1}, {"id": "PROD286", "cod": 286, "nome": "Carne Tapioca 50g c/05", "preco": 13.8, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 1.5}, {"id": "PROD250", "cod": 250, "nome": "Cebola em Conservas", "preco": 10.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 4.6}, {"id": "PROD230", "cod": 230, "nome": "Contra Filé 100g c/05", "preco": 38.8, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 2.7}, {"id": "PROD284", "cod": 284, "nome": "Croutons", "preco": 5.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 2.0}, {"id": "PROD233", "cod": 233, "nome": "Disco Wrap 80g c/10", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 9.1}, {"id": "PROD232", "cod": 232, "nome": "Farofa de Bacon", "preco": 21.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 4.7}, {"id": "PROD293", "cod": 293, "nome": "Filé Mingnon c/05", "preco": 51.17, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 3.1}, {"id": "PROD128", "cod": 128, "nome": "Frango Desfiado 70g c/05", "preco": 19.3, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 12.1}, {"id": "PROD235", "cod": 235, "nome": "Frango Grelhado 100g (pct c/05)", "preco": 20.8, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 11.0}, {"id": "PROD287", "cod": 287, "nome": "Frango Tapioca 50g", "preco": 13.8, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 0.9}, {"id": "PROD231", "cod": 231, "nome": "Molho Mostarda e Mel 500g", "preco": 16.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 5.5}, {"id": "PROD240", "cod": 240, "nome": "Molho Pesto 500g", "preco": 14.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 2.5}, {"id": "PROD229", "cod": 229, "nome": "Molho de Queijos 500g", "preco": 15.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 5.2}, {"id": "PROD131", "cod": 131, "nome": "Parmesão Fat", "preco": 27.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.1}, {"id": "PROD237", "cod": 237, "nome": "Pasta de Gorgonzola 500g", "preco": 25.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 2.8}, {"id": "PROD238", "cod": 238, "nome": "Pasta de Ricota 500g", "preco": 24.0, "estoqueCentral": 0, "fornecedor": "Produção Própria", "estoqueMin": 2.9}, {"id": "PROD239", "cod": 239, "nome": "Pão Ciabatta (pct c/10)", "preco": 38.5, "estoqueCentral": 0, "fornecedor": "Parque do Trigo", "estoqueMin": 4.9}, {"id": "PROD280", "cod": 280, "nome": "Queijo de Coalho 500g", "preco": 26.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 4.3}], "Acompanhamentos": [{"id": "AC47", "cod": 47, "nome": "Bananas Prata", "preco": 0.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 570.0}, {"id": "AC48", "cod": 48, "nome": "Morango Bdj", "preco": 12.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 16.1}, {"id": "AC50", "cod": 50, "nome": "Uva Cx", "preco": 12.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.9}, {"id": "AC51", "cod": 51, "nome": "Abacaxi", "preco": 7.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 2.9}, {"id": "AC52", "cod": 52, "nome": "Kiwi Uni", "preco": 4.2, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.6}, {"id": "AC55", "cod": 55, "nome": "Manga Tomy", "preco": 4.2, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 3.2}, {"id": "AC56", "cod": 56, "nome": "Mel 1Lt", "preco": 13.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 2.1}, {"id": "AC57", "cod": 57, "nome": "Castanha de Caju", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.0}, {"id": "AC58", "cod": 58, "nome": "Paçoca Pote", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 8.2}, {"id": "AC60", "cod": 60, "nome": "Castanha do Pará 200g", "preco": 44.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.5}, {"id": "AC61", "cod": 61, "nome": "Leite Condensado Uni", "preco": 7.3, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 30.3}, {"id": "AC62", "cod": 62, "nome": "Leite em Pó 200g", "preco": 8.3, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 49.6}, {"id": "AC64", "cod": 64, "nome": "Granola 30g (pct c/100)", "preco": 131.0, "estoqueCentral": 0, "fornecedor": "Tia Sônia", "estoqueMin": 836.5}, {"id": "AC65", "cod": 65, "nome": "Granola Pct 1,5Kg", "preco": 53.0, "estoqueCentral": 0, "fornecedor": "Tia Sônia", "estoqueMin": 15.0}, {"id": "AC67", "cod": 67, "nome": "Whey Protein c/30", "preco": 115.0, "estoqueCentral": 0, "fornecedor": "Pure Suplementos", "estoqueMin": 0.1}, {"id": "AC191", "cod": 191, "nome": "Whey Protein 1Kg", "preco": 170.0, "estoqueCentral": 0, "fornecedor": "Pure Suplementos", "estoqueMin": 2.0}, {"id": "AC68", "cod": 68, "nome": "Pasta Nuts Côco 450g", "preco": 40.0, "estoqueCentral": 0, "fornecedor": "Vitanuts", "estoqueMin": 5.3}, {"id": "AC69", "cod": 69, "nome": "Pasta Choconuts 450g", "preco": 40.0, "estoqueCentral": 0, "fornecedor": "Vitanuts", "estoqueMin": 1.0}, {"id": "AC70", "cod": 70, "nome": "Pasta Amend. Croc. 450g", "preco": 30.0, "estoqueCentral": 0, "fornecedor": "Vitanuts", "estoqueMin": 4.7}, {"id": "AC71", "cod": 71, "nome": "Coquinho Tia Sônia", "preco": 19.75, "estoqueCentral": 0, "fornecedor": "Tia Sônia", "estoqueMin": 7.8}, {"id": "AC73", "cod": 73, "nome": "Farinha de Tapioca", "preco": 8.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 6.5}, {"id": "AC74", "cod": 74, "nome": "Xerém de Amendoim", "preco": 16.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 4.3}, {"id": "AC76", "cod": 76, "nome": "Amendoim", "preco": 18.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.7}, {"id": "AC78", "cod": 78, "nome": "Adoçante Stevia", "preco": 9.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.1}, {"id": "PROD227", "cod": 227, "nome": "Batata Chips 200g", "preco": 16.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.8}], "Embalagens": [{"id": "EMB1", "cod": 1, "nome": "Rolo Filme Gde", "preco": 95.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.6}, {"id": "EMB2", "cod": 2, "nome": "Rolo Filme Pq", "preco": 40.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.1}, {"id": "EMB3", "cod": 3, "nome": "Saco Talher c/100", "preco": 21.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.1}, {"id": "EMB4", "cod": 4, "nome": "Copo + Tampa Molho c/50", "preco": 19.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 3.9}, {"id": "EMB5", "cod": 5, "nome": "Copo Térm. 300ml c/25", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 19.0}, {"id": "EMB6", "cod": 6, "nome": "Copo Térm. 500ml c/25", "preco": 23.9, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 34.5}, {"id": "EMB7", "cod": 7, "nome": "Copo Térm. 700ml c/15", "preco": 20.5, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 8.8}, {"id": "EMB9", "cod": 9, "nome": "Copo Pap. 240ml c/37", "preco": 26.64, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 11.3}, {"id": "EMB10", "cod": 10, "nome": "Copo Pap. 300ml c/34", "preco": 25.16, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 14.9}, {"id": "EMB11", "cod": 11, "nome": "Copo Pap. 500ml c/45", "preco": 40.5, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 4.4}, {"id": "EMB303", "nome": "Copo Pap. 700ml", "preco": 0, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 0},{"id": "EMB13", "cod": 13, "nome": "Copo Blendse 300ml c/30", "preco": 29.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 8.7}, {"id": "EMB14", "cod": 14, "nome": "Copo Smothie 400ml c/30", "preco": 26.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 12.6}, {"id": "EMB15", "cod": 15, "nome": "Copo Blendse 500ml c/30", "preco": 37.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 3.3}, {"id": "EMB16", "cod": 16, "nome": "Tampa 300ml c/60", "preco": 13.5, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 7.7}, {"id": "EMB17", "cod": 17, "nome": "Tampa 500ml c/60", "preco": 20.5, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 16.8}, {"id": "EMB22", "cod": 22, "nome": "Copo Acompa. c/100", "preco": 10.5, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 17.9}, {"id": "EMB23", "cod": 23, "nome": "Tampa Acompa. c/100", "preco": 11.5, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 12.9}, {"id": "EMB24", "cod": 24, "nome": "Saco Kraft Uni c/100", "preco": 59.0, "estoqueCentral": 0, "fornecedor": "Sopapel", "estoqueMin": 15.4}, {"id": "EMB25", "cod": 25, "nome": "Durex c/10", "preco": 18.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.3}, {"id": "EMB27", "cod": 27, "nome": "Sacola P c/100", "preco": 12.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.4}, {"id": "EMB33", "cod": 33, "nome": "Bobina Picotada", "preco": 30.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.1}, {"id": "EMB8", "cod": 8, "nome": "Pote e Tampa 80ml c/75", "preco": 0, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 2.5}, {"id": "EMB194", "cod": 194, "nome": "Tampa 80ml c/75", "preco": 28.12, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 0.5}, {"id": "EMB195", "cod": 195, "nome": "Tampa Smothie 400 c/75", "preco": 27.4, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 5.2}, {"id": "EMB202", "cod": 202, "nome": "Tampa Copo 240 c/50", "preco": 30.0, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 0.2}, {"id": "EMB223", "cod": 223, "nome": "Garrafinha Suco 300ml c/10", "preco": 15.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 3.0}, {"id": "EMB234", "cod": 234, "nome": "Bowl da Salada c/10", "preco": 23.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 2.0}, {"id": "EMB241", "cod": 241, "nome": "Papel Mant. Lam. c/100", "preco": 38.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 0.3}, {"id": "EMB288", "cod": 288, "nome": "Tampa Copo Pap. 300ml", "preco": 26.0, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 0.1}, {"id": "EMB290", "cod": 290, "nome": "Tampa Copo Pap. 500ml c/75", "preco": 28.0, "estoqueCentral": 0, "fornecedor": "Mx Copos", "estoqueMin": 0.1}], "Descartáveis": [{"id": "DESC34", "cod": 34, "nome": "Toucas Desc. c/100", "preco": 12.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.3}, {"id": "DESC35", "cod": 35, "nome": "Luvas c/100", "preco": 29.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.7}, {"id": "DESC36", "cod": 36, "nome": "Copo Desc. 180ml c/100", "preco": 5.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.2}, {"id": "DESC37", "cod": 37, "nome": "Copo 50ml c/100", "preco": 3.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.3}, {"id": "DESC38", "cod": 38, "nome": "Canudo p/ Smothie c/100", "preco": 7.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 3.9}, {"id": "DESC39", "cod": 39, "nome": "Canudo p/ Suco/Coco c/100", "preco": 8.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.1}, {"id": "DESC40", "cod": 40, "nome": "Colher Média c/50", "preco": 7.9, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 44.1}, {"id": "DESC41", "cod": 41, "nome": "Colher Longa c/50", "preco": 10.9, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 8.1}, {"id": "DESC43X", "cod": "43X", "nome": "Guardanapos Cx", "preco": 220.0, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 2.4},{"id": "DESC46", "cod": 46, "nome": "Papel Toalha Interf. c/3", "preco": 17.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 2.7}, {"id": "DESC197", "cod": 197, "nome": "Papel Manteiga Perso. c/100", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "Sopapel", "estoqueMin": 0.6}, {"id": "DESC200", "cod": 200, "nome": "Base Copo c/50", "preco": 40.5, "estoqueCentral": 0, "fornecedor": "Mercado Livre", "estoqueMin": 2.3}, {"id": "DESC214", "cod": 214, "nome": "Papel Mant. Metálico", "preco": 41.5, "estoqueCentral": 0, "fornecedor": "Macropac", "estoqueMin": 0.1}, {"id": "DESC215", "cod": 215, "nome": "Guardanapo Pct", "preco": 4.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.3}, {"id": "DESC248", "cod": 248, "nome": "Faca Plástico", "preco": 7.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.3}, {"id": "DESC249", "cod": 249, "nome": "Garfo Plástico", "preco": 8.3, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.3}, {"id": "DESC291", "cod": 291, "nome": "Colher Evento c/100", "preco": 4.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.2}], "Bebidas": [{"id": "BEB142", "cod": 142, "nome": "Água Mineral 500", "preco": 1.15, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 45.0}, {"id": "BEB143", "cod": 143, "nome": "Água Min. c/ Gás 500", "preco": 2.4, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 10.1}, {"id": "BEB146", "cod": 146, "nome": "Coca Lata", "preco": 4.15, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 3.7}, {"id": "BEB147", "cod": 147, "nome": "Coca Zero Lata", "preco": 4.15, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 11.4}, {"id": "BEB151", "cod": 151, "nome": "Redbull", "preco": 9.49, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 4.7}], "Diversos": [{"id": "DIV193", "cod": 193, "nome": "Camisas Fardamento", "preco": 50.0, "estoqueCentral": 0, "fornecedor": "New Malhas", "estoqueMin": 3.9}, {"id": "DIV254", "cod": 254, "nome": "Gás Maçarico", "preco": 17.0, "estoqueCentral": 0, "fornecedor": "Mercado Livre", "estoqueMin": 1.4}, {"id": "DIV275", "cod": 275, "nome": "Cardápio Açaí-Se", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "Papic", "estoqueMin": 1.0}, {"id": "DIV281", "cod": 281, "nome": "Prod Cardápio", "preco": 20.0, "estoqueCentral": 0, "fornecedor": "—", "estoqueMin": 0.5}, {"id": "DIV283", "cod": 283, "nome": "Boné", "preco": 30.0, "estoqueCentral": 0, "fornecedor": "New Malhas", "estoqueMin": 0.2}], "Produção / Insumos": [{"id": "PROD102", "cod": 102, "nome": "Açúcar Cristal 1Kg", "preco": 4.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.8}, {"id": "PROD103", "cod": 103, "nome": "Tomate Rasteiro", "preco": 12.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 2.8}, {"id": "PROD114", "cod": 114, "nome": "Milho Verde", "preco": 5.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 3.0}, {"id": "PROD115", "cod": 115, "nome": "Cenoura", "preco": 9.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.4}, {"id": "PROD117", "cod": 117, "nome": "Hortelã", "preco": 4.5, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.0}, {"id": "PROD135", "cod": 135, "nome": "Pepino Japa", "preco": 7.99, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.4}, {"id": "PROD217", "cod": 217, "nome": "Óleo Composto", "preco": 16.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.8}, {"id": "PROD236", "cod": 236, "nome": "Penne 50g c/05", "preco": 4.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.3}, {"id": "PROD273", "cod": 273, "nome": "Goma de Tapioca 500g", "preco": 6.3, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 1.7}, {"id": "PROD292", "cod": 292, "nome": "Sal", "preco": 3.0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0.1}, {"id": "PROD300", "nome": "Filé Mignon (peça bruta, kg)", "preco": 0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0}, {"id": "PROD301", "nome": "Peito de Frango (peça bruta, kg)", "preco": 0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0}, {"id": "PROD302", "nome": "Camarão (bruto, kg)", "preco": 0, "estoqueCentral": 0, "fornecedor": "Ceasa/Mercado", "estoqueMin": 0}]};
+
+// Categorias oficiais (Borja, 21/12/2026), nesta ordem. "Produção / Insumos" é
+// interna (só o GALPÃO vê) e fica por último. Os nomes antigos (Produtos
+// Acabados, Proteínas e Molhos, Acompanhamentos, Embalagens...) não existem mais:
+// item sem categoria nova escolhida cai na SUGESTÃO abaixo, e a franqueadora
+// ajusta em Itens → "🗂️ Organizar categorias" (grava itemState[id].categoria).
+const CATEGORIAS_ORDEM = [
+  'AÇAÍS & CREMES', 'POLPAS DE FRUTAS & POLPAS DE AÇAÍ', 'PROTEÍNAS', 'MOLHOS E PASTAS',
+  'MERCEARIA', 'EMBALAGENS PERSONALIZADAS', 'DESCARTÁVEIS', 'TOPPINGS & ACOMPANHAMENTOS',
+  'BEBIDAS', 'DIVERSOS', 'Produção / Insumos'
+];
+function _semAcento(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+// Sugestão de categoria nova a partir do nome do item e da categoria antiga.
+function categoriaSugerida(item, catAntiga) {
+  const n = _semAcento(item.nome), forn = _semAcento(item.fornecedor);
+  if (catAntiga === 'Produção / Insumos') return catAntiga;
+  if (catAntiga === 'Bebidas') return 'BEBIDAS';
+  if (catAntiga === 'Diversos') return 'DIVERSOS';
+  if (/perso|etiqueta|kraft|copo pap|pote papel/.test(n) || forn === 'mx copos') return 'EMBALAGENS PERSONALIZADAS';
+  if (catAntiga === 'Embalagens' || catAntiga === 'Descartáveis' || /bobina/.test(n)) return 'DESCARTÁVEIS';
+  if (/polpa|puro barra/.test(n)) return 'POLPAS DE FRUTAS & POLPAS DE AÇAÍ';
+  if (/acai|creme de|picole/.test(n)) return 'AÇAÍS & CREMES';
+  if (/molho|pasta de |barbecue|requeij/.test(n)) return 'MOLHOS E PASTAS';
+  if (/carne|frango|file|camarao/.test(n)) return 'PROTEÍNAS';
+  if (/\bpao\b|ciabatta|disco wrap|goma|farinha|oleo|azeite|adocante|queijo|parmes|mussarela|barrinha|acucar/.test(n)) return 'MERCEARIA';
+  return 'TOPPINGS & ACOMPANHAMENTOS';
+}
+// Põe cada item na categoria certa, as categorias na ordem oficial e os itens em
+// ordem "natural" dentro da categoria — assim o mesmo produto em tamanhos
+// diferentes fica junto (Copo Pap. 240ml, 300ml, 500ml, 700ml). Idempotente:
+// roda depois de carregar o itemState, os produtos cadastrados e a cada mudança.
+function organizarCatalogo() {
+  const novo = {};
+  CATEGORIAS_ORDEM.forEach(c => { novo[c] = []; });
+  const vistos = new Set();
+  Object.entries(CATALOGO).forEach(([cat, arr]) => (arr || []).forEach(it => {
+    if (!it || vistos.has(it.id)) return;
+    vistos.add(it.id);
+    const ov = itemState && itemState[it.id] && itemState[it.id].categoria;
+    let dest;
+    if (ov && CATEGORIAS_ORDEM.includes(ov)) dest = ov;
+    else if (ov) dest = categoriaSugerida(it, ov); // categoria antiga escolhida à mão
+    else if (CATEGORIAS_ORDEM.includes(cat)) dest = cat;
+    else dest = categoriaSugerida(it, cat);
+    (novo[dest] = novo[dest] || []).push(it);
+  }));
+  const cmp = (a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR', { numeric: true, sensitivity: 'base' });
+  Object.keys(CATALOGO).forEach(k => { delete CATALOGO[k]; });
+  Object.keys(novo).forEach(k => { CATALOGO[k] = novo[k].sort(cmp); });
+}
 
 let currentUser = null;
 let currentRole = null; // 'loja' ou 'admin'
@@ -5619,6 +5670,7 @@ function mesclarExtraProdutosNoCatalogo() {
       });
     }
   });
+  organizarCatalogo();
 }
 
 // Nome da unidade (sem acento/espaço) + 4 dígitos aleatórios. Não segue um
@@ -5716,6 +5768,7 @@ async function cadastrarNovoProduto() {
   const novoItem = { id, nome, preco: venda, estoqueCentral: 0 };
   if (!CATALOGO[cat]) CATALOGO[cat] = [];
   CATALOGO[cat].push(novoItem);
+  organizarCatalogo();
   itemState[id] = { disponivel: visivel, custo: custo||null, venda };
   await saveItemState();
 
@@ -7537,9 +7590,85 @@ function getItemState(id, item) {
   return itemState[id];
 }
 
+// ─── Organizar categorias (21/12/2026) ───────────────────────────────────────
+// Lista TODOS os itens (pausados também) com um seletor de categoria em cada.
+// As mudanças ficam marcadas em amarelo e só vão para o banco no "Salvar", numa
+// transação só (atualizarItemStateEmMassa) que mexe apenas no campo categoria.
+let _orgCat = null; // {mud: {id: categoria}}
+function abrirOrganizarCategorias() {
+  _orgCat = { mud: {} };
+  renderOrganizarCategorias();
+}
+function fecharOrganizarCategorias() {
+  if (_orgCat && Object.keys(_orgCat.mud).length && !confirm('Sair sem salvar as mudanças de categoria?')) return;
+  _orgCat = null;
+  renderGestaoItens();
+}
+function orgCatMudar(id, cat, catAtual) {
+  if (cat === catAtual) delete _orgCat.mud[id]; else _orgCat.mud[id] = cat;
+  const tr = document.getElementById('orgcat_' + id);
+  if (tr) tr.style.background = _orgCat.mud[id] ? '#FFF8E1' : '';
+  const n = Object.keys(_orgCat.mud).length;
+  document.querySelectorAll('.orgCatSalvar').forEach(b => { b.disabled = !n; b.textContent = n ? `💾 Salvar ${n} mudança${n > 1 ? 's' : ''}` : '💾 Salvar'; });
+}
+function renderOrganizarCategorias() {
+  const el = document.getElementById('gestaoItensTable');
+  const n = Object.keys(_orgCat.mud).length;
+  const botoes = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
+    <button class="btn btn-primary orgCatSalvar" ${n ? '' : 'disabled'} onclick="salvarOrganizarCategorias()">💾 Salvar${n ? ` ${n} mudança${n > 1 ? 's' : ''}` : ''}</button>
+    <button class="btn btn-secondary" onclick="fecharOrganizarCategorias()">← Voltar para a lista de itens</button></div>`;
+  let html = `<div style="background:#EDE7F6;border-radius:8px;padding:10px 14px;margin-bottom:10px;font-size:13px">
+    <strong>🗂️ Organizar categorias.</strong> Troque a categoria no seletor de cada item (a linha fica amarela) e aperte <strong>Salvar</strong> no fim.
+    Dentro de cada categoria os itens ficam em ordem alfabética, com os tamanhos em sequência (240ml, 300ml, 500ml...): para um produto ficar junto do outro, o nome tem que começar igual (ajuste em ✏️ nome/categoria).
+    "Produção / Insumos" só o GALPÃO vê.</div>` + botoes;
+  Object.entries(CATALOGO).forEach(([cat, itens]) => {
+    html += `<details class="cat-details" open><summary class="cat-title">${escHtml(cat)} (${itens.length})</summary>`;
+    if (!itens.length) { html += `<p class="small" style="color:#888;margin:6px 0">Nenhum item ainda.</p></details>`; return; }
+    html += `<table><thead><tr><th>Item</th><th style="width:260px">Categoria</th></tr></thead><tbody>` + itens.map(it => {
+      const st = itemState[it.id] || {};
+      const pausado = st.disponivel === false;
+      const sel = _orgCat.mud[it.id] || cat;
+      const idq = String(it.id).replace(/'/g, "\\'");
+      const catq = cat.replace(/'/g, "\\'");
+      return `<tr id="orgcat_${escHtml(it.id)}" style="${_orgCat.mud[it.id] ? 'background:#FFF8E1' : ''}">
+        <td>${escHtml(it.nome)}${pausado ? ' <span class="badge badge-gray" style="font-size:10px">pausado</span>' : ''}${st.restritoUnidades && st.restritoUnidades.length ? ` <span class="small" style="color:#888">(só ${escHtml(st.restritoUnidades.join(', '))})</span>` : ''}</td>
+        <td><select style="width:100%" onchange="orgCatMudar('${idq}', this.value, '${catq}')">${CATEGORIAS_ORDEM.map(c => `<option ${c === sel ? 'selected' : ''}>${escHtml(c)}</option>`).join('')}</select></td></tr>`;
+    }).join('') + `</tbody></table></details>`;
+  });
+  el.innerHTML = html + botoes;
+}
+async function salvarOrganizarCategorias() {
+  const mud = { ...(_orgCat && _orgCat.mud) };
+  const ids = Object.keys(mud);
+  if (!ids.length) return;
+  document.querySelectorAll('.orgCatSalvar').forEach(b => { b.disabled = true; b.textContent = 'Salvando...'; });
+  try {
+    const memoria = itemState;
+    await atualizarItemStateEmMassa(atual => {
+      ids.forEach(id => {
+        // Item que ainda não tinha registro no banco: leva os padrões da memória
+        // (disponível, venda) para não aparecer como pausado/sem preço.
+        const base = atual[id] || { ...(memoria[id] || { disponivel: true, custo: null }) };
+        atual[id] = { ...base, categoria: mud[id] };
+      });
+    });
+    aplicarCategoriaOverrides();
+    const nomes = ids.map(id => { const it = Object.values(CATALOGO).flat().find(i => i.id === id); return `${it ? it.nome : id} → ${mud[id]}`; });
+    try { await registrarLog('categoria', `Organizou categorias (${ids.length}): ${nomes.join('; ')}`.slice(0, 1500), currentUser); } catch (e) {}
+    _orgCat = { mud: {} };
+    renderOrganizarCategorias();
+    alert(`✅ ${ids.length} item(ns) mudado(s) de categoria. As lojas já veem a nova organização ao recarregar.`);
+  } catch (e) {
+    alert('Não consegui salvar: ' + (e && e.message ? e.message : e));
+    renderOrganizarCategorias();
+  }
+}
+
 async function iniciarGestaoItens() {
   await loadItemState();
-  popularSelectCategorias(document.getElementById('filtroCategoria'));
+  const selF = document.getElementById('filtroCategoria');
+  if (selF) { const v = selF.value; selF.innerHTML = ''; popularSelectCategorias(selF); if (CATALOGO[v]) selF.value = v; }
+  if (_orgCat) { renderOrganizarCategorias(); return; }
   renderGestaoItens();
 }
 
@@ -8170,12 +8299,14 @@ function aplicarNomesCustom() {
   Object.entries(itemState).forEach(([id, st]) => {
     if (st && st.nomeCustom) { const it = todos.find(i => i.id === id); if (it) it.nome = st.nomeCustom; }
   });
+  organizarCatalogo(); // reordena pelos nomes editados
 }
 
 function aplicarCategoriaOverrides() {
   Object.entries(itemState).forEach(([id, st]) => {
     if (st && st.categoria) moverItemDeCategoria(id, st.categoria);
   });
+  organizarCatalogo();
 }
 
 async function salvarItem() {
@@ -8203,7 +8334,7 @@ async function salvarItem() {
     });
 
     // Move de categoria, se foi alterada — só depois de confirmar que salvou no banco
-    if (novaCategoria) moverItemDeCategoria(itemId, novaCategoria);
+    if (novaCategoria) { moverItemDeCategoria(itemId, novaCategoria); organizarCatalogo(); }
 
     // Atualiza no catálogo em memória (nome/preço exibidos na tela)
     const item = Object.values(CATALOGO).flat().find(i => i.id === itemId);
