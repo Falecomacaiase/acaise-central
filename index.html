@@ -1086,7 +1086,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.21-3";
+const APP_VERSION = "2026.12.21-4";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -4783,7 +4783,8 @@ function renderAcompLoja() {
 
 async function carregarChecklistsManual() {
   try {
-    const desde = _manHoje(-6) < _man.data ? _manHoje(-6) : _man.data;
+    // Janela de 7 dias terminando no dia escolhido (padrão: hoje)
+    const desde = _manDiaMais(_man.data, -6);
     const s = await _colManual.where('data', '>=', desde).get();
     _man.chks = {}; _man.semana = {};
     s.docs.forEach(d => { const v = d.data(); if (v.kind !== 'checklist') return; (_man.semana[v.loja] = _man.semana[v.loja] || {})[v.data] = v.itens || {}; if (v.data === _man.data) _man.chks[v.loja] = v.itens || {}; });
@@ -4795,22 +4796,92 @@ function _manPct(itens) {
   return { f, t: ids.length, pct: Math.round(f / ids.length * 100) };
 }
 function _manCor(p) { return p >= 90 ? '#2E7D32' : p >= 50 ? '#E65100' : p > 0 ? '#C62828' : '#9E9E9E'; }
+function _manDiaMais(d, n) { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); }
+function _manDiaRotulo(d) { const x = new Date(d + 'T12:00:00'); return ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'][x.getDay()] + ' ' + d.slice(8, 10) + '/' + d.slice(5, 7); }
+// Situação de uma loja num dia: completo (≥90%), incompleto, não fez, em andamento (hoje) ou antes do manual.
+function _manSituacao(itens, dia) {
+  const p = _manPct(itens || {});
+  if (dia < MANUAL_INICIO) return { ...p, sit: 'antes' };
+  if (dia === _manHoje()) return { ...p, sit: 'hoje' };
+  if (!p.f) return { ...p, sit: 'nao' };
+  return { ...p, sit: p.pct >= 90 ? 'ok' : 'parcial' };
+}
+
+// Checklist das lojas na Central (v2026.12.21-4): quem fez, quem não fez e o que faltou,
+// numa grade de 7 dias com o % escrito; clique no dia da loja = o que faltou fazer.
+function htmlChecklistLojas(lojas) {
+  const hoje = _manHoje();
+  const fim = _man.data || hoje;
+  const dias = Array.from({ length: 7 }, (_, i) => _manDiaMais(fim, i - 6));
+  const fechados = dias.filter(d => d >= MANUAL_INICIO && d < hoje); // dias que já terminaram
+  const ref = fechados[fechados.length - 1]; // último dia completo
+  const sitDe = (l, d) => _manSituacao((_man.semana[l] || {})[d], d);
+  const linhas = lojas.map(l => {
+    const sits = dias.map(d => sitDe(l, d));
+    const conta = fechados.map(d => sitDe(l, d));
+    const media = conta.length ? Math.round(conta.reduce((a, x) => a + x.pct, 0) / conta.length) : null;
+    const feitos = conta.filter(x => x.sit === 'ok').length;
+    return { l, sits, media, feitos, n: conta.length };
+  }).sort((a, b) => (a.media ?? 101) - (b.media ?? 101) || a.l.localeCompare(b.l, 'pt-BR'));
+
+  // Resumo do último dia que já terminou
+  let resumo = '';
+  if (ref) {
+    const ok = [], parc = [], nao = [];
+    lojas.forEach(l => { const x = sitDe(l, ref); if (x.sit === 'ok') ok.push(l); else if (x.sit === 'parcial') parc.push(`${l} (${x.pct}%)`); else nao.push(l); });
+    const bloco = (cor, fundo, tit, lista) => `<div style="flex:1;min-width:200px;background:${fundo};border-radius:10px;padding:10px 12px"><div style="font-weight:700;color:${cor}">${tit}: ${lista.length}</div><div class="small" style="margin-top:4px;color:#444">${lista.length ? lista.map(escHtml).join(', ') : '—'}</div></div>`;
+    resumo = `<div style="font-weight:700;margin:4px 0 6px">${ref === _manDiaMais(hoje, -1) ? 'Ontem' : 'Dia'} · ${_manDiaRotulo(ref)}</div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        ${bloco('#2E7D32', '#E8F5E9', '✅ Fizeram o checklist completo', ok)}
+        ${bloco('#E65100', '#FFF3E0', '⚠️ Fizeram pela metade', parc)}
+        ${bloco('#C62828', '#FDECEA', '❌ Não fizeram', nao)}
+      </div>`;
+  }
+  const cel = (x, l, d) => {
+    const aberto = _man.aberto && _man.aberto.l === l && _man.aberto.d === d;
+    const borda = aberto ? 'outline:2px solid #5B2D8E;' : '';
+    if (x.sit === 'antes') return `<td style="text-align:center;color:#ccc" title="Antes do manual começar">·</td>`;
+    const clique = `onclick="_manAbrirDia(${JSON.stringify(l).replace(/"/g, '&quot;')},'${d}')"`;
+    if (x.sit === 'hoje') return `<td style="text-align:center"><div ${clique} title="Dia em andamento" style="${borda}cursor:pointer;border:1px dashed #BDBDBD;border-radius:6px;padding:4px 2px;font-size:12px;color:#666">${x.f ? x.pct + '%' : '…'}<div style="font-size:10px">em andamento</div></div></td>`;
+    const est = { ok: ['#E8F5E9', '#2E7D32'], parcial: ['#FFF3E0', '#E65100'], nao: ['#FDECEA', '#C62828'] }[x.sit];
+    const txt = x.sit === 'nao' ? 'não fez' : x.pct + '%';
+    return `<td style="text-align:center"><div ${clique} style="${borda}cursor:pointer;background:${est[0]};color:${est[1]};border-radius:6px;padding:6px 2px;font-weight:700;font-size:12.5px">${txt}</div></td>`;
+  };
+  const tabela = `<div style="overflow-x:auto"><table style="font-size:13px;width:100%;border-collapse:collapse">
+    <thead><tr><th style="text-align:left">Loja</th>${dias.map(d => `<th style="text-align:center;font-weight:600;white-space:nowrap">${d === hoje ? 'hoje' : _manDiaRotulo(d)}</th>`).join('')}<th style="text-align:center">Média</th><th style="text-align:center">Dias completos</th></tr></thead>
+    <tbody>${linhas.map(r => `<tr style="border-top:1px solid #eee"><td style="padding:4px 6px"><strong>${escHtml(r.l)}</strong></td>${r.sits.map((x, i) => cel(x, r.l, dias[i])).join('')}
+      <td style="text-align:center;font-weight:800;color:${r.media == null ? '#999' : _manCor(r.media)}">${r.media == null ? '—' : r.media + '%'}</td>
+      <td style="text-align:center">${r.n ? `${r.feitos} de ${r.n}` : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+  return `${resumo}
+    <div class="small" style="margin-bottom:6px">Grade dos últimos 7 dias (quem precisa de atenção aparece primeiro). <b style="color:#2E7D32">Verde</b> = completo (90% ou mais) · <b style="color:#E65100">laranja</b> = pela metade · <b style="color:#C62828">vermelho</b> = não fez. A média não conta o dia de hoje (ainda em andamento). <b>Clique num dia</b> para ver o que faltou.</div>
+    ${tabela}${htmlDiaChecklist()}`;
+}
+function _manAbrirDia(l, d) { _man.aberto = (_man.aberto && _man.aberto.l === l && _man.aberto.d === d) ? null : { l, d }; renderManual(); }
+// O que faltou e o que foi feito pela loja no dia clicado.
+function htmlDiaChecklist() {
+  const a = _man.aberto;
+  if (!a || typeof a !== 'object') return '';
+  const it = (_man.semana[a.l] || {})[a.d] || {};
+  const x = _manSituacao(it, a.d);
+  const hora = r => new Date(r.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const faltou = MANUAL.checklist.map(s => { const f = s.itens.filter(i => !(it[i.id] && it[i.id].feito)); return f.length ? `<div style="margin:6px 0"><strong>${s.icone} ${escHtml(s.nome)}</strong> <span class="small">(${f.length} de ${s.itens.length})</span>${f.map(i => `<div class="small" style="padding:2px 0 2px 12px">⬜ ${escHtml(i.t)}</div>`).join('')}</div>` : ''; }).join('');
+  const feito = MANUAL.checklist.map(s => { const f = s.itens.filter(i => it[i.id] && it[i.id].feito); return f.length ? `<div style="margin:6px 0"><strong>${s.icone} ${escHtml(s.nome)}</strong>${f.map(i => { const r = it[i.id]; return `<div class="small" style="padding:2px 0 2px 12px">✅ ${escHtml(i.t)} <span style="color:#777">— ${escHtml(r.por || '')} às ${hora(r)}${r.valor ? ' · ' + escHtml(r.valor) : ''}</span></div>`; }).join('')}</div>` : ''; }).join('');
+  const pessoas = [...new Set(Object.values(it).filter(r => r.feito && r.por).map(r => r.por))];
+  return `<div style="border:2px solid #5B2D8E;border-radius:10px;padding:12px 14px;margin-top:12px;background:#FCFAFE">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">
+      <div style="font-size:16px;font-weight:700">${escHtml(a.l)} · ${_manDiaRotulo(a.d)}${x.sit === 'hoje' ? ' <span class="small" style="font-weight:400">(dia em andamento)</span>' : ''}</div>
+      <div style="display:flex;gap:10px;align-items:center"><span style="font-size:20px;font-weight:800;color:${_manCor(x.pct)}">${x.pct}% <span style="font-size:13px;color:#666">(${x.f} de ${x.t} itens)</span></span><button class="btn btn-secondary btn-xs" onclick="_man.aberto=null;renderManual()">Fechar ✕</button></div>
+    </div>
+    <div class="small" style="margin-top:4px">${pessoas.length ? '👥 Quem marcou: <strong>' + pessoas.map(escHtml).join(', ') + '</strong>' : '<span style="color:#C62828">Ninguém marcou nada neste dia.</span>'}</div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px">
+      <div style="flex:1;min-width:260px"><div style="font-weight:700;color:#C62828">❌ Faltou fazer</div>${faltou || '<div class="small" style="color:#2E7D32">Nada — checklist completo. 👏</div>'}</div>
+      <div style="flex:1;min-width:260px"><div style="font-weight:700;color:#2E7D32">✅ Feito</div>${feito || '<div class="small">Nada marcado.</div>'}</div>
+    </div></div>`;
+}
 
 function renderManual() {
   const el = document.getElementById('manualPainel');
   const lojas = Object.keys(MANUAL.lojas);
-  const dias = Array.from({ length: 7 }, (_, i) => _manHoje(i - 6));
-  const linhasChk = lojas.map(l => {
-    const it = _man.chks[l] || {}; const p = _manPct(it);
-    const secs = MANUAL.checklist.map(s => { const f = s.itens.filter(i => it[i.id] && it[i.id].feito).length; return `<td style="text-align:center">${f}/${s.itens.length}</td>`; }).join('');
-    const temp = Object.values(it).map(r => r.valor).filter(Boolean).join(' · ');
-    const ult = Object.values(it).filter(r => r.feito).sort((a, b) => String(b.em).localeCompare(String(a.em)))[0];
-    const semana = dias.map(d => { const pp = _manPct((_man.semana[l] || {})[d]); return `<span title="${d.split('-').reverse().join('/')}: ${pp.pct}%" style="display:inline-block;width:14px;height:14px;border-radius:3px;margin-right:2px;background:${pp.f ? _manCor(pp.pct) : '#E0E0E0'}"></span>`; }).join('');
-    return `<tr style="cursor:pointer" onclick="_man.aberto=_man.aberto==='${escHtml(l)}'?null:'${escHtml(l)}';renderManual()"><td><strong>${escHtml(l)}</strong></td>
-      <td><div style="display:flex;align-items:center;gap:6px"><div style="flex:1;min-width:60px;height:8px;background:#eee;border-radius:4px;overflow:hidden"><div style="width:${p.pct}%;height:100%;background:${_manCor(p.pct)}"></div></div><strong style="color:${_manCor(p.pct)}">${p.pct}%</strong></div></td>
-      ${secs}<td class="small">${escHtml(temp)}</td><td class="small">${ult ? escHtml(ult.por) + ' · ' + new Date(ult.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '—'}</td><td style="white-space:nowrap">${semana}</td></tr>
-      ${_man.aberto === l ? `<tr><td colspan="${6 + MANUAL.checklist.length}" style="background:#FAFAFA">${MANUAL.checklist.map(s => `<div style="margin:4px 0 8px"><strong>${s.icone} ${escHtml(s.nome)}</strong>${s.itens.map(i => { const r = it[i.id]; return `<div class="small" style="padding:2px 0 2px 10px">${r && r.feito ? '✅' : '⬜'} ${escHtml(i.t)}${r && r.feito ? ` <span style="color:#777">— ${escHtml(r.por)} às ${new Date(r.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}${r.valor ? ' · ' + escHtml(r.valor) : ''}</span>` : ''}</div>`; }).join('')}</div>`).join('')}</td></tr>` : ''}`;
-  }).join('');
 
   const avisos = _man.avisos.map(a => {
     const quem = Object.values(_man.leituras[a.id] || {});
@@ -4837,9 +4908,8 @@ function renderManual() {
     ${htmlSenhasManual()}
     ${htmlEditorManual()}
     <h3 style="margin-top:0">✅ Checklist das lojas</h3>
-    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><label class="small" style="display:inline-flex;align-items:center;font-weight:600;margin:2px 12px 2px 0;">Dia: <input type="date" value="${_man.data}" max="${_manHoje()}" onchange="_man.data=this.value;carregarChecklistsManual().then(renderManual)"></label>
-      <span class="small">Clique na loja para ver item por item. Quadradinhos = últimos 7 dias.</span></div>
-    <div style="overflow-x:auto"><table style="font-size:13px"><thead><tr><th>Loja</th><th>Concluído</th>${MANUAL.checklist.map(s => `<th>${s.icone} ${escHtml(s.nome)}</th>`).join('')}<th>Anotações</th><th>Última marcação</th><th>7 dias</th></tr></thead><tbody>${linhasChk}</tbody></table></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><label class="small" style="display:inline-flex;align-items:center;font-weight:600;margin:2px 12px 2px 0;">Ver a semana até: <input type="date" value="${_man.data}" max="${_manHoje()}" onchange="_man.data=this.value;_man.aberto=null;carregarChecklistsManual().then(renderManual)"></label></div>
+    ${htmlChecklistLojas(lojas)}
 
     <h3>📢 Publicar aviso no manual</h3>
     <div style="border:1px solid #E0E0E0;border-radius:8px;padding:12px;background:#FAFAFA">
