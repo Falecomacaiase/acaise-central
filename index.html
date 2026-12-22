@@ -254,6 +254,7 @@
       <button class="tab-btn active" id="tabBtnFazerPedido" onclick="switchLojaTab('fazerPedido')">📋 Fazer Pedido</button>
       <button class="tab-btn" id="tabBtnMeusPedidos" onclick="switchLojaTab('meusPedidos')">📦 Meus Pedidos</button>
       <button class="tab-btn" id="tabBtnEstoqueLoja" onclick="switchLojaTab('estoque')" style="display:none">🧮 Contagem de Estoque</button>
+      <button class="tab-btn" id="tabBtnEmpLoja" onclick="switchLojaTab('emprestimos')" style="display:none">🤝 Empréstimos</button>
       <button class="tab-btn" id="tabBtnAvaliacao" onclick="switchLojaTab('avaliacao')" style="display:none">⭐ Minha Avaliação</button>
       <button class="tab-btn" id="tabBtnAcompLoja" onclick="switchLojaTab('acomp')" style="display:none">📋 Acompanhamento Unidade</button>
       <button class="tab-btn" id="tabBtnAgendaLoja" onclick="switchLojaTab('agenda')" style="display:none">📅 Agenda</button>
@@ -358,6 +359,11 @@
       <div id="acompPainelLoja"><p class="small">Carregando...</p></div>
     </div>
 
+    <!-- EMPRÉSTIMOS entre lojas -->
+    <div id="lojaTabEmp" class="hidden">
+      <div id="empPainelLoja"></div>
+    </div>
+
     <!-- AGENDA da rede (eventos e ativações) -->
     <div id="lojaTabAgenda" class="hidden">
       <div id="agendaPainelLoja"></div>
@@ -401,6 +407,7 @@
       <button class="tab-btn" id="tabBtnCompras" onclick="switchAdminTab('compras')">🛒 Lista de Compras</button>
       <button class="tab-btn" id="tabBtnNotas" onclick="switchAdminTab('notas')">📄 Notas e Boletos</button>
       <button class="tab-btn" id="tabBtnEstoqueLojas" onclick="switchAdminTab('estoquelojas')">📦 Estoque Real das Lojas</button>
+      <button class="tab-btn" id="tabBtnEmprestimos" onclick="switchAdminTab('emprestimos')">🤝 Empréstimos entre Lojas</button>
       <button class="tab-btn" id="tabBtnAgenda" onclick="switchAdminTab('agenda')">📅 Agenda</button>
       <button class="tab-btn" id="tabBtnManual" onclick="switchAdminTab('manual')">📘 Manual do Colaborador</button>
       <!-- Pedidos na Mesa: oculto por enquanto (Borja, 21/12 — não vai começar já) -->
@@ -427,6 +434,7 @@
         </div>
         <span class="small" id="lastUpdate"></span>
       </div>
+      <div id="avisoFalhaDados" style="display:none;background:#FFF8E1;border-left:4px solid #F57F17;padding:10px 12px;border-radius:6px;margin-bottom:12px;font-weight:600"></div>
       <div id="painelRecebimentos"></div>
       <div id="adminConsolidado"></div>
       <h3>Pedidos por unidade</h3>
@@ -923,6 +931,10 @@
     </div>
 
     <!-- ABA: ESTOQUE DAS LOJAS (contagens feitas pelas lojas: consumo e sugestão de pedido) -->
+    <div id="tabEmprestimos" class="hidden">
+      <div id="empPainelAdmin"></div>
+    </div>
+
     <div id="tabEstoqueLojas" class="hidden">
       <div id="estqPainelAdmin"></div>
     </div>
@@ -1087,7 +1099,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.22-1";
+const APP_VERSION = "2026.12.22-2";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1547,8 +1559,13 @@ let _saveTimeout = null;
 // Cache com "promessa": quem chamar enquanto a 1ª carga ainda está em andamento ESPERA os dados,
 // em vez de receber {} vazio (isso fazia os produtos cadastrados não entrarem no catálogo das lojas).
 let _dataLoading = null;
+let _dataFalhou = '';   // motivo da última falha de leitura ('' = ok)
+let _dataFalhouEm = 0;
+let _dataMarca = null;  // updatedAt mais recente já lido (relógio do servidor)
+let _dataLidoEm = 0;    // hora da última leitura que deu certo
 async function loadAllData() {
-  if (_dataCache) { if (_dataLoading) await _dataLoading; return _dataCache; }
+  // Depois de uma falha, tenta de novo (antes ficava com a lista vazia para sempre).
+  if (_dataCache && (_dataLoading || !_dataFalhou || Date.now() - _dataFalhouEm < 15000)) { if (_dataLoading) await _dataLoading; return _dataCache; }
   _dataCache = {};
   let _fimCarga;
   const _p = new Promise(r => { _fimCarga = r; });
@@ -1559,24 +1576,54 @@ async function loadAllData() {
 async function _carregarDadosDoFirestore() {
   try {
     const snapshot = await _col.get();
-    snapshot.forEach(doc => {
-      const data = doc.data();
-      // Usa originalKey se disponível (novos docs), senão decodifica o ID (docs migrados)
-      let key = data.originalKey;
-      if (!key) {
-        try { key = decodeURIComponent(doc.id); } catch(e) { key = doc.id; }
-      }
-      let val = data.value;
-      if (typeof val === 'string') {
-        try { val = JSON.parse(val); } catch(e) {}
-      }
-      _dataCache[key] = val;
-    });
+    // Sem internet o Firestore pode responder "vazio" pelo cache local: isso é falha.
+    if (snapshot.metadata.fromCache && snapshot.empty) throw new Error('sem conexão com o banco');
+    snapshot.forEach(_guardarDocNoCache);
+    _dataFalhou = ''; _dataLidoEm = Date.now();
     console.log('Firebase: carregou', Object.keys(_dataCache).length, 'registros');
   } catch(e) {
     console.error('loadAllData error:', e);
+    _dataFalhou = e.message || 'erro de leitura'; _dataFalhouEm = Date.now();
   }
   return _dataCache;
+}
+function _guardarDocNoCache(doc) {
+  const data = doc.data();
+  // Usa originalKey se disponível (novos docs), senão decodifica o ID (docs migrados)
+  let key = data.originalKey;
+  if (!key) {
+    try { key = decodeURIComponent(doc.id); } catch(e) { key = doc.id; }
+  }
+  let val = data.value;
+  if (typeof val === 'string') {
+    try { val = JSON.parse(val); } catch(e) {}
+  }
+  _dataCache[key] = val;
+  const u = data.updatedAt;
+  if (u && u.toMillis && (!_dataMarca || u.toMillis() > _dataMarca.toMillis())) _dataMarca = u;
+}
+// Traz só o que foi gravado desde a última leitura (poucas leituras no banco),
+// para as telas não ficarem mostrando dados de quando a página foi aberta.
+// Exclusões só aparecem na leitura completa. Lança erro se não conseguir ler.
+async function atualizarDadosRecentes() {
+  if (!_dataCache || _dataFalhou || !_dataMarca || _dataLoading) {
+    await loadAllData();
+    if (_dataFalhou) throw new Error(_dataFalhou);
+    return;
+  }
+  const desde = firebase.firestore.Timestamp.fromMillis(_dataMarca.toMillis() - 120000);
+  const snap = await _col.where('updatedAt', '>=', desde).get({ source: 'server' });
+  if (!_dataCache) return; // saiu ou recarregou no meio
+  snap.forEach(_guardarDocNoCache);
+  _dataLidoEm = Date.now();
+}
+// Abre uma tela que usa o cache geral já com os dados novos.
+function comDadosNovos(aba, fn) {
+  if (Date.now() - _dataLidoEm < 60000) { fn(); return; }
+  atualizarDadosRecentes().catch(e => console.warn('Atualizar dados:', e)).then(() => {
+    const el = document.getElementById(aba);
+    if (el && !el.classList.contains('hidden')) fn();
+  });
 }
 
 // Converte chave para ID seguro do Firestore (sem caracteres problemáticos)
@@ -1773,6 +1820,9 @@ function switchLojaTab(tab) {
   document.getElementById('tabBtnEstoqueLoja').classList.toggle('active', tab === 'estoque');
   document.getElementById('lojaTabAcomp').classList.toggle('hidden', tab !== 'acomp');
   document.getElementById('tabBtnAcompLoja').classList.toggle('active', tab === 'acomp');
+  document.getElementById('lojaTabEmp').classList.toggle('hidden', tab !== 'emprestimos');
+  document.getElementById('tabBtnEmpLoja').classList.toggle('active', tab === 'emprestimos');
+  if (tab === 'emprestimos') empAbrirLoja();
   if (tab === 'acomp') acompLojaIniciar();
   if (tab === 'estoque') estqIniciar('estqPainelLoja', currentUser);
   if (tab === 'meusPedidos') carregarMeusPedidos();
@@ -2308,6 +2358,8 @@ function mostrarAbaAvaliacaoSeTiver() {
   if (be) be.style.display = estqLojaTemAba(currentUser) ? '' : 'none';
   const bac = document.getElementById('tabBtnAcompLoja');
   if (bac) bac.style.display = acompLojaTemAba(currentUser) ? '' : 'none';
+  const bemp = document.getElementById('tabBtnEmpLoja');
+  if (bemp) bemp.style.display = empLojaTemAba(currentUser) ? '' : 'none';
   const bm = document.getElementById('tabBtnMesasLoja');
   const slugMesa = mesaSlugDaUnidade(currentUser);
   if (bm) bm.style.display = slugMesa ? '' : 'none';
@@ -3109,6 +3161,8 @@ async function carregarMinhaAvaliacao() {
 async function carregarMeusPedidos() {
   const wrap = document.getElementById('meusPedidosLista');
   wrap.innerHTML = '<p class="small">Carregando...</p>';
+  let avisoFalha = '';
+  try { await atualizarDadosRecentes(); } catch(e) { avisoFalha = '<p class="small" style="background:#FFF8E1;border-left:4px solid #F57F17;padding:8px 10px;border-radius:6px">⚠️ Não consegui atualizar agora. A lista pode estar desatualizada ou incompleta. Confira a internet e toque em 🔄 Atualizar.</p>'; }
   try {
     const list = await safeList('pedido:', true);
     let pedidos = [];
@@ -3127,7 +3181,7 @@ async function carregarMeusPedidos() {
     pedidos.sort((a,b) => new Date(b.dataEnvio) - new Date(a.dataEnvio));
 
     if (pedidos.length === 0) {
-      wrap.innerHTML = '<p class="small" style="color:#888">Nenhum pedido encontrado ainda.</p>';
+      wrap.innerHTML = avisoFalha || '<p class="small" style="color:#888">Nenhum pedido encontrado ainda.</p>';
       return;
     }
 
@@ -3138,7 +3192,7 @@ async function carregarMeusPedidos() {
       if (dadosCache[ch]) recebimentos[ch] = parseValue(dadosCache[ch]);
     });
 
-    let html = '';
+    let html = avisoFalha;
     pedidos.forEach((p, idx) => {
       const data = new Date(p.dataEnvio).toLocaleString('pt-BR');
       const total = Object.values(p.itens||{}).reduce((s,i)=>s+(i.total||0),0);
@@ -3775,12 +3829,14 @@ function recebimentoAindaNaoChegou(i) {
 // cobrança do recebimento (agora e a cada 15 min).
 function iniciarAvisosPedidosLoja() {
   iniciarEscutaProntosLoja();
+  empIniciarEscuta();
   verificarRecebimentosPendentes();
   if (_recPend.intervalo) clearInterval(_recPend.intervalo);
   _recPend.intervalo = setInterval(verificarRecebimentosPendentes, 15 * 60000);
 }
 function pararAvisosPedidosLoja() {
   pararEscutaProntos();
+  empPararEscuta();
   if (_recPend.intervalo) { clearInterval(_recPend.intervalo); _recPend.intervalo = null; }
   _recPend.lista = [];
   document.getElementById('recebPendModal')?.remove();
@@ -4010,7 +4066,7 @@ function atualizarAlertaMenu() {
 }
 
 function switchAdminTab(tab) {
-  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Precificacao','Supervisoes','Agenda','Mesas','EstoqueLojas','Manual'].forEach(t => {
+  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Precificacao','Supervisoes','Agenda','Mesas','EstoqueLojas','Emprestimos','Manual'].forEach(t => {
     const el = document.getElementById('tab'+t);
     const btn = document.getElementById('tabBtn'+t);
     if(el) el.classList.toggle('hidden', tab !== t.toLowerCase());
@@ -4020,21 +4076,22 @@ function switchAdminTab(tab) {
   organizarGrupoGestao();
   fecharMenuAdmin();
   window.scrollTo(0, 0);
-  if (tab === 'entradas') { iniciarEntradas(); }
+  if (tab === 'entradas') { comDadosNovos('tabEntradas', iniciarEntradas); }
   if (tab === 'itens') { iniciarGestaoItens(); iniciarEscutaItemStateGestao(); } else { pararEscutaItemStateGestao(); }
   if (tab === 'cadastros') { iniciarCadastros(); }
-  if (tab === 'relatorios') { iniciarRelatorios(); }
+  if (tab === 'relatorios') { comDadosNovos('tabRelatorios', iniciarRelatorios); }
   if (tab === 'boletos') { iniciarBoletos(); }
-  if (tab === 'producao') { iniciarProducao(); }
-  if (tab === 'compras') { iniciarListaCompras(); }
-  if (tab === 'log') { iniciarLog(); }
+  if (tab === 'producao') { comDadosNovos('tabProducao', iniciarProducao); }
+  if (tab === 'compras') { comDadosNovos('tabCompras', iniciarListaCompras); }
+  if (tab === 'log') { comDadosNovos('tabLog', iniciarLog); }
   if (tab === 'notas') { iniciarEscutaNotas(); renderPainelNotas(); }
   if (tab === 'fechamentos') { iniciarFechamentos(); }
   if (tab === 'margens') { iniciarMargens(); }
   if (tab === 'precificacao') { iniciarPrecificacao(); }
-  if (tab === 'supervisoes') { iniciarSupervisoes(); }
+  if (tab === 'supervisoes') { iniciarSupervisoes(true); }
   if (tab === 'agenda') { agendaIniciar('agendaPainelAdmin'); }
   if (tab === 'estoquelojas') { iniciarEstoqueLojas(); }
+  if (tab === 'emprestimos') { empIniciarAdmin(); }
   if (tab === 'manual') { iniciarManual(); }
   if (tab === 'mesas') { mesasIniciar('mesasPainelAdmin', MESA_LOJAS[0]); } else if (currentRole === 'admin') { mesasParar(); }
 }
@@ -5281,6 +5338,271 @@ function estqLevarParaPedido() {
   try { updateOrderTotal(); } catch(e) {}
   switchLojaTab('fazerPedido');
   if (fora.length) alert('Estes itens não estão no seu catálogo de pedido (fale com a franqueadora):\n\n' + fora.join('\n'));
+}
+
+// ─── 🤝 EMPRÉSTIMOS ENTRE LOJAS (v2026.12.22-2, Borja) ──────────────────────
+// Quando a central não consegue atender, uma loja pega item com a outra. Aqui
+// fica SÓ o controle do que falta devolver: não vira pedido, não tem preço, não
+// gera custo nem mexe em estoque. Quem PEGOU lança; quem EMPRESTOU recebe o
+// aviso, e só ele dá a baixa quando os itens voltam (tudo ou parte).
+// Coleção própria 'acaise_emprestimos' (1 doc por empréstimo):
+//   { de: <emprestou>, para: <pegou>, quem, obs, criadoEm, status, itens:[{nome,qtd,un,dev}],
+//     vistoDe, contestacao, devolucaoAvisada, quitadoEm, historico:[{em,loja,txt}] }
+// status: aberto → devolvendo (quem pegou avisou que devolveu) → quitado;
+//         contestado (quem emprestou não reconhece) | cancelado.
+const _colEmp = _db.collection('acaise_emprestimos');
+const EMP_UNIDADES = ['un', 'cx', 'pct', 'kg', 'g', 'L', 'pote', 'maço'];
+let _emp = { u: null, porId: {}, unsubs: [], form: null, erro: '', bipou: new Set() };
+
+function empLojaTemAba(u) { return acompLojaTemAba(u); }
+function empAberto(e) { return ['aberto', 'devolvendo', 'contestado'].includes(e.status); }
+function empNum(n) { return (Math.round((Number(n) || 0) * 1000) / 1000).toLocaleString('pt-BR'); }
+function empFalta(it) { return Math.max(0, Math.round(((Number(it.qtd) || 0) - (Number(it.dev) || 0)) * 1000) / 1000); }
+function empNumDe(v) { const n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) ? n : NaN; }
+function empDias(e) { return Math.max(0, estqDifDias(e.criadoEm, new Date())); }
+function empLista() { return Object.values(_emp.porId).sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm))); }
+// A gravação da coleção é aberta: só entra na tela o que tem o formato esperado.
+function empLimpar(id, d) {
+  if (!d || typeof d !== 'object' || !d.de || !d.para || !Array.isArray(d.itens)) return null;
+  return { ...d, id, de: String(d.de), para: String(d.para), status: String(d.status || 'aberto'), criadoEm: String(d.criadoEm || ''),
+    itens: d.itens.filter(i => i && i.nome).map(i => ({ nome: String(i.nome), un: String(i.un || 'un'), qtd: Number(i.qtd) || 0, dev: Number(i.dev) || 0 })) };
+}
+
+function empIniciarEscuta() {
+  empPararEscuta();
+  if (currentRole !== 'loja' || !empLojaTemAba(currentUser)) return;
+  const u = currentUser; _emp.u = u;
+  const partes = { de: {}, para: {} };
+  ['de', 'para'].forEach(campo => {
+    _emp.unsubs.push(_colEmp.where(campo, '==', u).onSnapshot(snap => {
+      if (_emp.u !== u) return;
+      partes[campo] = {};
+      snap.forEach(d => { const e = empLimpar(d.id, d.data()); if (e) partes[campo][d.id] = e; });
+      _emp.porId = { ...partes.de, ...partes.para }; _emp.erro = '';
+      empAtualizarTela();
+    }, err => { console.warn('Empréstimos:', err); _emp.erro = err.message || 'sem conexão'; empRenderLoja(); }));
+  });
+}
+function empPararEscuta() {
+  _emp.unsubs.forEach(f => { try { f(); } catch(e) {} });
+  _emp = { u: null, porId: {}, unsubs: [], form: null, erro: '', bipou: new Set() };
+  document.getElementById('empModal')?.remove();
+  const p = document.getElementById('empPainelLoja'); if (p) p.innerHTML = '';
+}
+function empAtualizarTela() {
+  const n = empLista().filter(e => (e.de === _emp.u && ((e.status === 'aberto' && !e.vistoDe) || e.status === 'devolvendo')) || (e.para === _emp.u && e.status === 'contestado')).length;
+  const b = document.getElementById('tabBtnEmpLoja');
+  if (b) b.innerHTML = '🤝 Empréstimos' + (n ? ` <span class="tab-badge" style="background:#C62828;color:#fff;border-radius:9px;padding:1px 7px;font-size:11px">${n}</span>` : '');
+  empRenderLoja();
+  empMostrarAviso();
+}
+
+// ── Gravação: sempre em transação, conferindo a situação atual no banco ─────
+async function empAlterar(id, fn, txt) {
+  const loja = _emp.u;
+  await _db.runTransaction(async t => {
+    const ref = _colEmp.doc(id), s = await t.get(ref);
+    if (!s.exists) throw new Error('Este empréstimo não existe mais.');
+    const e = empLimpar(id, s.data());
+    if (!e) throw new Error('Registro inválido.');
+    const patch = fn(e);
+    t.update(ref, { ...patch, historico: [...(Array.isArray(e.historico) ? e.historico : []), { em: new Date().toISOString(), loja, txt }].slice(-40) });
+  });
+}
+function empErro(e) { alert('Não consegui salvar: ' + (e && e.message ? e.message : e) + '\n\nConfira a internet e tente de novo.'); }
+function empSo(e, sit) { if (!sit.includes(e.status)) throw new Error('A situação deste empréstimo já mudou. A tela foi atualizada.'); }
+
+async function empConfirmarVisto(id) {
+  try { await empAlterar(id, e => { empSo(e, ['aberto']); return { vistoDe: new Date().toISOString() }; }, 'Confirmou que emprestou'); } catch(e) { empErro(e); }
+}
+async function empContestar(id) {
+  const m = prompt('O que está errado? (ex.: foram só 2 caixas, não emprestamos isso)');
+  if (m == null) return;
+  if (!m.trim()) { alert('Escreva o que está errado para a outra loja poder corrigir.'); return; }
+  try { await empAlterar(id, e => { empSo(e, ['aberto']); return { status: 'contestado', contestacao: m.trim().slice(0, 300) }; }, 'Não reconheceu: ' + m.trim().slice(0, 300)); } catch(e) { empErro(e); }
+}
+async function empAvisarDevolucao(id) {
+  if (!confirm('Confirma que os itens que faltavam foram entregues de volta? A outra loja vai receber o aviso para dar a baixa.')) return;
+  try { await empAlterar(id, e => { empSo(e, ['aberto']); return { status: 'devolvendo', devolucaoAvisada: new Date().toISOString() }; }, 'Avisou que devolveu'); } catch(e) { empErro(e); }
+}
+async function empCancelar(id) {
+  if (!confirm('Excluir este lançamento? Use só se foi lançado errado.')) return;
+  try { await empAlterar(id, e => { if (!(e.status === 'contestado' || (e.status === 'aberto' && !e.vistoDe))) throw new Error('A outra loja já confirmou este empréstimo; agora só ela pode dar a baixa.'); return { status: 'cancelado', canceladoEm: new Date().toISOString() }; }, 'Excluiu o lançamento'); } catch(e) { empErro(e); }
+}
+// Baixa: recebido = null → tudo; senão, quantidade que voltou agora, por item.
+async function empBaixar(id, recebido) {
+  await empAlterar(id, e => {
+    empSo(e, ['aberto', 'devolvendo']);
+    const itens = e.itens.map((it, i) => {
+      const falta = empFalta(it), q = recebido ? Math.min(falta, Math.max(0, Number(recebido[i]) || 0)) : falta;
+      return { ...it, dev: Math.round((it.dev + q) * 1000) / 1000 };
+    });
+    const acabou = itens.every(it => empFalta(it) <= 0);
+    return { itens, vistoDe: e.vistoDe || new Date().toISOString(), status: acabou ? 'quitado' : 'aberto', ...(acabou ? { quitadoEm: new Date().toISOString() } : {}) };
+  }, recebido ? 'Recebeu parte da devolução' : 'Recebeu a devolução e deu baixa');
+}
+async function empReceberTudo(id) {
+  const e = _emp.porId[id]; if (!e) return;
+  if (!confirm(`Confirma que a ${e.para} devolveu TUDO?\n\n${e.itens.filter(i => empFalta(i) > 0).map(i => `• ${empNum(empFalta(i))} ${i.un} ${i.nome}`).join('\n')}`)) return;
+  try { await empBaixar(id, null); } catch(err) { empErro(err); }
+}
+function empAbrirParcial(id) {
+  const e = _emp.porId[id]; if (!e) return;
+  empJanela(`<div style="font-size:20px;font-weight:800;color:#5B2D8E">Recebi só uma parte</div>
+    <div class="small" style="margin:6px 0 12px">Digite o que a <strong>${escHtml(e.para)}</strong> devolveu agora. O resto continua em aberto.</div>
+    ${e.itens.map((it, i) => empFalta(it) > 0 ? `<div style="display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid #eee"><span style="flex:1;text-align:left">${escHtml(it.nome)}<br><span class="small">falta ${empNum(empFalta(it))} ${escHtml(it.un)}</span></span><input type="text" inputmode="decimal" class="empRec" data-i="${i}" placeholder="0" style="width:80px;text-align:center"></div>` : '').join('')}`,
+    [['✅ Salvar o que voltou', async () => {
+      const rec = {}; let soma = 0, ruim = false;
+      document.querySelectorAll('#empModal .empRec').forEach(x => {
+        if (!x.value.trim()) return;
+        const q = empNumDe(x.value), i = +x.dataset.i;
+        if (!(q >= 0) || q > empFalta(e.itens[i])) ruim = true; else { rec[i] = q; soma += q; }
+      });
+      if (ruim) { alert('Confira as quantidades: não pode ser maior do que o que falta devolver.'); return; }
+      if (!soma) { alert('Digite a quantidade de pelo menos um item.'); return; }
+      try { await empBaixar(id, rec); document.getElementById('empModal')?.remove(); empMostrarAviso(); } catch(err) { empErro(err); }
+    }, '#2E7D32'], ['Voltar', () => { document.getElementById('empModal')?.remove(); empMostrarAviso(); }, '#757575']], 'parcial');
+}
+
+// ── Janela (pop-up) ─────────────────────────────────────────────────────────
+function empJanela(html, botoes, tipo) {
+  document.getElementById('empModal')?.remove();
+  const m = document.createElement('div');
+  m.id = 'empModal'; m.dataset.tipo = tipo || 'aviso';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(40,20,70,.6);z-index:6100;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:460px;width:100%;max-height:92vh;overflow:auto;padding:22px 20px 18px;box-shadow:0 10px 34px rgba(0,0,0,.35);border-top:8px solid #5B2D8E;text-align:center">${html}
+    ${botoes.map(([t, , cor], i) => `<button class="btn" data-b="${i}" style="width:100%;margin-top:${i ? 8 : 16}px;padding:12px;font-size:15px;background:${cor}">${t}</button>`).join('')}</div>`;
+  document.body.appendChild(m);
+  m.querySelectorAll('[data-b]').forEach(b => b.onclick = async () => { b.disabled = true; try { await botoes[+b.dataset.b][1](); } finally { b.disabled = false; } });
+}
+function _empAdiado(e) { try { return Number(localStorage.getItem('acaise_emp_' + e.id + '_' + e.status) || 0) > Date.now(); } catch(x) { return false; } }
+function _empAdiar(e) { try { localStorage.setItem('acaise_emp_' + e.id + '_' + e.status, String(Date.now() + 3 * 3600000)); } catch(x) {} document.getElementById('empModal')?.remove(); empMostrarAviso(); }
+function empMostrarAviso() {
+  const aberta = document.getElementById('empModal');
+  if (aberta && aberta.dataset.tipo === 'parcial') return; // não derruba o que está sendo digitado
+  aberta?.remove();
+  if (currentRole !== 'loja' || !_emp.u) return;
+  const l = empLista().filter(e => !_empAdiado(e));
+  const e = l.find(x => x.de === _emp.u && x.status === 'devolvendo') || l.find(x => x.de === _emp.u && x.status === 'aberto' && !x.vistoDe) || l.find(x => x.para === _emp.u && x.status === 'contestado');
+  if (!e) return;
+  const itens = `<div style="background:#F5F0FB;border-radius:10px;padding:10px 12px;margin-top:14px;text-align:left;line-height:1.7">${e.itens.filter(i => empFalta(i) > 0).map(i => `<div><strong>${empNum(empFalta(i))} ${escHtml(i.un)}</strong> ${escHtml(i.nome)}</div>`).join('')}${e.obs ? `<div class="small">Obs.: ${escHtml(e.obs)}</div>` : ''}</div>`;
+  const topo = (ic, t, s) => `<div style="font-size:42px;line-height:1">${ic}</div><div style="font-size:20px;font-weight:800;color:#5B2D8E;margin-top:6px">${t}</div><div style="font-size:14px;color:#555;margin-top:6px">${s}</div>${itens}`;
+  const depois = ['Responder depois', () => _empAdiar(e), '#757575'];
+  if (e.status === 'devolvendo') empJanela(topo('📦', 'Chegou a devolução?', `A <strong>${escHtml(e.para)}</strong> informou que devolveu o que pegou emprestado.`), [['✅ Recebi tudo, dar baixa', async () => { try { await empBaixar(e.id, null); } catch(x) { empErro(x); } }, '#2E7D32'], ['Recebi só uma parte', () => empAbrirParcial(e.id), '#E65100'], ['Ainda não recebi', () => _empAdiar(e), '#757575']]);
+  else if (e.status === 'contestado') empJanela(topo('⚠️', 'A outra loja não reconheceu', `A <strong>${escHtml(e.de)}</strong> respondeu: "${escHtml(e.contestacao || '')}"`), [['Ver em Empréstimos', () => { _empAdiar(e); switchLojaTab('emprestimos'); }, '#5B2D8E'], depois]);
+  else empJanela(topo('🤝', 'Empréstimo registrado', `A <strong>${escHtml(e.para)}</strong> (${escHtml(e.quem || '—')}) informou que pegou com vocês em ${fmtDataHora(e.criadoEm)}:`), [['✅ Está certo', () => empConfirmarVisto(e.id), '#2E7D32'], ['Não está certo', () => empContestar(e.id), '#C62828'], depois]);
+  const ch = e.id + e.status;
+  if (!_emp.bipou.has(ch)) { _emp.bipou.add(ch); try { _bipeAviso(); } catch(x) {} }
+}
+
+// ── Tela da loja ────────────────────────────────────────────────────────────
+function empAbrirLoja() {
+  if (_emp.u !== currentUser) empIniciarEscuta();
+  empRenderLoja();
+}
+function empSelo(e) {
+  const [t, c, f] = { aberto: e.vistoDe ? ['Em aberto', '#E65100', '#FFF3E0'] : ['Aguardando confirmação', '#F57F17', '#FFF8E1'], devolvendo: ['Devolvido, falta a baixa', '#1565C0', '#E3F2FD'], contestado: ['Não reconhecido', '#C62828', '#FFEBEE'], quitado: ['✅ Devolvido', '#2E7D32', '#E8F5E9'], cancelado: ['Excluído', '#757575', '#EEEEEE'] }[e.status] || [escHtml(e.status), '#757575', '#EEEEEE'];
+  return `<span style="background:${f};color:${c};padding:2px 9px;border-radius:12px;font-size:11px;font-weight:700">${t}</span>`;
+}
+function empCartao(e, u) {
+  const dias = empDias(e), aberto = empAberto(e), k = encodeURIComponent(e.id).replace(/'/g, '%27');
+  const bt = (t, fn, cor) => `<button class="btn btn-xs" style="background:${cor};padding:8px 12px" onclick="${fn}(decodeURIComponent('${k}'))">${t}</button>`;
+  let acoes = '';
+  if (u === e.de) {
+    if (e.status === 'aberto' && !e.vistoDe) acoes += bt('✅ Está certo', 'empConfirmarVisto', '#5B2D8E') + bt('Não está certo', 'empContestar', '#C62828');
+    if (['aberto', 'devolvendo'].includes(e.status)) acoes += bt('📥 Recebi tudo de volta', 'empReceberTudo', '#2E7D32') + bt('Recebi uma parte', 'empAbrirParcial', '#E65100');
+  } else if (u === e.para) {
+    if (e.status === 'aberto') acoes += bt('📤 Já devolvi', 'empAvisarDevolucao', '#2E7D32');
+    if (e.status === 'contestado' || (e.status === 'aberto' && !e.vistoDe)) acoes += bt('Excluir lançamento', 'empCancelar', '#757575');
+  }
+  return `<div style="border:1px solid #E1D5EE;border-left:5px solid ${!aberto ? '#BDBDBD' : dias > 7 ? '#C62828' : '#5B2D8E'};border-radius:8px;padding:12px;margin-bottom:10px;background:#fff">
+    <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong>${escHtml(e.para)} pegou com ${escHtml(e.de)}</strong>${empSelo(e)}</div>
+    <div class="small">${fmtDataHora(e.criadoEm)} • ${escHtml(e.quem || '—')}${aberto ? ` • ${dias === 0 ? 'hoje' : dias === 1 ? 'há 1 dia' : `<strong style="color:${dias > 7 ? '#C62828' : 'inherit'}">há ${dias} dias</strong>`}` : e.quitadoEm ? ` • devolvido em ${fmtDataHora(e.quitadoEm)}` : ''}</div>
+    <div style="margin:8px 0;line-height:1.6">${e.itens.map(i => `<div>${empNum(i.qtd)} ${escHtml(i.un)} <strong>${escHtml(i.nome)}</strong>${aberto && i.dev > 0 ? ` <span class="small">(${empFalta(i) > 0 ? 'falta ' + empNum(empFalta(i)) : '✅ devolvido'})</span>` : ''}</div>`).join('')}</div>
+    ${e.obs ? `<div class="small">Obs.: ${escHtml(e.obs)}</div>` : ''}${e.status === 'contestado' ? `<div class="small" style="color:#C62828">A ${escHtml(e.de)} respondeu: "${escHtml(e.contestacao || '')}". Se foi lançado errado, exclua e lance de novo.</div>` : ''}
+    ${acoes ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${acoes}</div>` : ''}</div>`;
+}
+function empRenderLoja() {
+  const el = document.getElementById('empPainelLoja');
+  if (!el || !_emp.u) return;
+  if (_emp.form && document.getElementById('empForm')) { empRenderListas(); return; } // não apaga o que está sendo digitado
+  el.innerHTML = `<div style="background:#5B2D8E;color:#fff;border-radius:8px;padding:12px 16px;margin:12px 0">
+      <div style="font-size:18px;font-weight:700">🤝 Empréstimos entre lojas</div>
+      <div style="font-size:12.5px;opacity:.9;margin-top:3px">Pegou algum item com outra loja? Registre aqui. Não gera pedido nem cobrança: é só o controle do que falta devolver.</div></div>
+    <div id="empFormWrap">${_emp.form ? empHtmlForm() : `<button class="btn" style="width:100%;padding:13px;font-size:16px" onclick="empNovo()">➕ Peguei itens com outra loja</button>`}</div>
+    <div id="empListas"></div>`;
+  empRenderListas();
+}
+function empRenderListas() {
+  const el = document.getElementById('empListas'); if (!el) return;
+  const l = empLista(), u = _emp.u, ab = l.filter(empAberto), hist = l.filter(e => !empAberto(e)).slice(0, 30);
+  const bloco = (t, x, vazio) => `<h3 style="margin:18px 0 8px">${t} (${x.length})</h3>${x.length ? x.map(e => empCartao(e, u)).join('') : `<p class="small">${vazio}</p>`}`;
+  el.innerHTML = (_emp.erro ? `<p class="small" style="color:#C62828">⚠️ Sem conexão com os empréstimos (${escHtml(_emp.erro)}). A lista pode estar desatualizada.</p>` : '')
+    + bloco('📤 Preciso devolver', ab.filter(e => e.para === u), 'Nada para devolver.')
+    + bloco('📥 Emprestei e falta voltar', ab.filter(e => e.de === u), 'Nenhuma loja está devendo itens para vocês.')
+    + (hist.length ? `<details style="margin-top:16px"><summary style="cursor:pointer;font-weight:600;color:#5B2D8E">Histórico (${hist.length})</summary><div style="margin-top:8px">${hist.map(e => empCartao(e, u)).join('')}</div></details>` : '');
+}
+async function empNovo() {
+  if (!extraUnidades.length) await loadExtraUnidades();
+  _emp.form = { de: '', quem: '', obs: '', itens: [{ nome: '', qtd: '', un: 'un' }] };
+  document.getElementById('empFormWrap').innerHTML = empHtmlForm();
+}
+function empFecharForm() { _emp.form = null; empRenderLoja(); }
+function empLerForm() {
+  const f = _emp.form; if (!f || !document.getElementById('empForm')) return;
+  f.de = document.getElementById('empDe').value; f.quem = document.getElementById('empQuem').value; f.obs = document.getElementById('empObs').value;
+  f.itens = [...document.querySelectorAll('#empForm .empLinha')].map(r => ({ nome: r.querySelector('.eN').value, qtd: r.querySelector('.eQ').value, un: r.querySelector('.eU').value }));
+}
+function empMaisItem() { empLerForm(); _emp.form.itens.push({ nome: '', qtd: '', un: 'un' }); document.getElementById('empFormWrap').innerHTML = empHtmlForm(); }
+function empMenosItem(i) { empLerForm(); _emp.form.itens.splice(i, 1); document.getElementById('empFormWrap').innerHTML = empHtmlForm(); }
+function empHtmlForm() {
+  const f = _emp.form, lojas = nomesUnidadesAtivas().filter(x => empLojaTemAba(x) && x !== _emp.u);
+  const nomes = Object.entries(CATALOGO).filter(([c]) => c !== 'Produção / Insumos').flatMap(([, l]) => l).filter(i => !(itemState[i.id] && itemState[i.id].disponivel === false)).map(i => i.nome);
+  return `<div id="empForm" class="card" style="border:2px solid #B39DDB">
+    <div class="field"><label>Peguei com qual loja?</label><select id="empDe"><option value="">Escolha a loja</option>${lojas.map(x => `<option ${f.de === x ? 'selected' : ''}>${escHtml(x)}</option>`).join('')}</select></div>
+    <label style="font-weight:600;font-size:13px">O que pegou?</label>
+    ${f.itens.map((it, i) => `<div class="empLinha" style="display:flex;gap:6px;margin:6px 0;flex-wrap:wrap"><input class="eN" list="empDL" placeholder="Nome do item" value="${escHtml(it.nome)}" style="flex:1 1 180px;min-width:0"><input class="eQ" inputmode="decimal" placeholder="Qtd" value="${escHtml(it.qtd)}" style="width:70px;text-align:center"><select class="eU" style="width:84px">${EMP_UNIDADES.map(x => `<option ${x === it.un ? 'selected' : ''}>${x}</option>`).join('')}</select>${f.itens.length > 1 ? `<button class="btn btn-secondary btn-xs" onclick="empMenosItem(${i})" aria-label="Tirar item">✕</button>` : ''}</div>`).join('')}
+    <datalist id="empDL">${[...new Set(nomes)].map(n => `<option value="${escHtml(n)}">`).join('')}</datalist>
+    <button class="btn btn-secondary btn-xs" onclick="empMaisItem()">➕ Outro item</button>
+    <div class="field" style="margin-top:12px"><label>Quem pegou?</label><input id="empQuem" value="${escHtml(f.quem)}" placeholder="Seu nome" maxlength="60"></div>
+    <div class="field"><label>Observação (opcional)</label><input id="empObs" value="${escHtml(f.obs)}" maxlength="200" placeholder="Ex.: devolvo na entrega de quinta"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="empSalvarBtn" onclick="empSalvar()">🤝 Registrar e avisar a loja</button><button class="btn btn-secondary" onclick="empFecharForm()">Cancelar</button></div></div>`;
+}
+async function empSalvar() {
+  const btn = document.getElementById('empSalvarBtn');
+  if (!btn || btn.disabled) return;
+  empLerForm();
+  const f = _emp.form, u = _emp.u;
+  const linhas = f.itens.filter(i => i.nome.trim() || String(i.qtd).trim());
+  if (!f.de || f.de === u) { alert('Escolha a loja que emprestou.'); return; }
+  if (!linhas.length || linhas.some(i => !i.nome.trim() || !(empNumDe(i.qtd) > 0))) { alert('Preencha o nome e a quantidade de cada item.'); return; }
+  if (!f.quem.trim()) { alert('Informe quem pegou os itens.'); return; }
+  btn.disabled = true; btn.textContent = 'Salvando...';
+  const agora = new Date().toISOString();
+  if (!f.id) f.id = _colEmp.doc().id; // mesmo id se tentar de novo: não duplica
+  try {
+    await _colEmp.doc(f.id).set({ de: f.de, para: u, quem: f.quem.trim(), obs: f.obs.trim(), criadoEm: agora, status: 'aberto',
+      itens: linhas.map(i => ({ nome: i.nome.trim().slice(0, 100), qtd: empNumDe(i.qtd), un: i.un, dev: 0 })), historico: [{ em: agora, loja: u, txt: 'Registrou o empréstimo' }] });
+    const loja = f.de;
+    _emp.form = null; empRenderLoja();
+    alert(`✅ Empréstimo registrado. A ${loja} vai receber o aviso na tela dela.`);
+  } catch(e) { btn.disabled = false; btn.textContent = '🤝 Registrar e avisar a loja'; empErro(e); }
+}
+
+// ── Franqueadora: só acompanha ──────────────────────────────────────────────
+async function empIniciarAdmin() {
+  const el = document.getElementById('empPainelAdmin'); if (!el) return;
+  el.innerHTML = '<p class="small">Carregando...</p>';
+  try {
+    const s = await _colEmp.get(), l = [];
+    s.forEach(d => { const e = empLimpar(d.id, d.data()); if (e) l.push(e); });
+    l.sort((a, b) => String(a.criadoEm).localeCompare(String(b.criadoEm)));
+    const ab = l.filter(empAberto), hist = l.filter(e => !empAberto(e)).reverse().slice(0, 50);
+    el.innerHTML = `<p class="small">Itens que uma loja pegou com a outra. É só acompanhamento: não gera pedido, custo nem mexe no estoque da central. Os mais antigos aparecem primeiro; em vermelho, há mais de 7 dias.</p>
+      <h3>Em aberto (${ab.length})</h3>${ab.length ? ab.map(e => empCartao(e, null)).join('') : '<p class="small">Nenhum empréstimo em aberto.</p>'}
+      ${hist.length ? `<details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600;color:#5B2D8E">Histórico (${hist.length})</summary><div style="margin-top:8px">${hist.map(e => empCartao(e, null)).join('')}</div></details>` : ''}
+      <button class="btn btn-secondary btn-xs" style="margin-top:12px" onclick="empIniciarAdmin()">🔄 Atualizar</button>`;
+  } catch(e) { el.innerHTML = `<p class="small" style="color:#C62828">Não consegui carregar os empréstimos: ${escHtml(e.message)}</p>`; }
 }
 
 // ─── Franqueadora: ESTOQUE REAL DAS LOJAS ───────────────────────────────────
@@ -9974,13 +10296,26 @@ async function getSemanaAnterior() {
 }
 
 async function gerarNumeroPedido() {
-  let counter = 1;
-  try {
-    const r = await safeGet('orderCounter', true);
-    if (r && r.value) counter = parseInt(r.value) + 1;
-  } catch(e) {}
-  await safeSet('orderCounter', String(counter), true);
+  // Contador em transação: antes usava o número lido quando a página abriu, e
+  // duas lojas saíam com o mesmo pedido (400, 402, 407, 408, 411 em dez/2026).
   const hoje = new Date();
+  let counter;
+  try {
+    const ref = _col.doc(toDocId('orderCounter'));
+    counter = await _db.runTransaction(async t => {
+      const s = await t.get(ref);
+      const atual = s.exists ? parseInt(s.data().value) : NaN;
+      if (s.exists && !(atual > 0)) throw new Error('contador inválido');
+      const n = (atual || 0) + 1;
+      t.set(ref, { value: String(n), originalKey: 'orderCounter', updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+      return n;
+    });
+    if (_dataCache) _dataCache['orderCounter'] = counter;
+  } catch(e) {
+    // Não trava o pedido por causa do número: usa hora, minuto, segundo e milésimo.
+    console.warn('Contador de pedidos:', e);
+    counter = hoje.toTimeString().slice(0, 8).replace(/:/g, '') + String(hoje.getMilliseconds()).padStart(3, '0');
+  }
   const data = `${hoje.getFullYear()}${String(hoje.getMonth()+1).padStart(2,'0')}${String(hoje.getDate()).padStart(2,'0')}`;
   return `PED-${data}-${String(counter).padStart(3,'0')}`;
 }
@@ -10283,13 +10618,32 @@ let _adminPollInterval = null;
 let _lojaPollInterval = null;
 let _ultimosPedidosVisto = new Set();
 
-async function loadAdminData(silencioso = false) {
+let _painelAssinatura = '';
+function _painelPodeRedesenhar() { // não mexe na lista com o romaneio aberto ou alguém digitando nela
+  if (document.getElementById('romaneioOverlay').style.display === 'flex') return false;
+  const f = document.activeElement;
+  return !(f && /INPUT|TEXTAREA|SELECT/.test(f.tagName) && f.closest('#adminPorUnidade'));
+}
+// Voltou para a janela da Central: busca o que entrou enquanto ela estava parada.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && currentRole === 'admin' && Date.now() - _dataLidoEm > 60000) loadAdminData(true, true);
+});
+
+async function loadAdminData(silencioso = false, soNovidades = false) {
+  if (soNovidades && _dataLoading) return;
   if (!silencioso) document.getElementById('lastUpdate').textContent = "Atualizando...";
-  _dataCache = null;
+  const anterior = _dataCache;
+  if (!soNovidades) _dataCache = null;
+  let falha = '';
 
   let pedidos = [];
   try {
-    const data = await loadAllData();
+    if (soNovidades) { try { await atualizarDadosRecentes(); } catch(e) { falha = e.message || 'erro'; } }
+    else { await loadAllData(); falha = _dataFalhou; }
+    if (currentRole !== 'admin') return;
+    // Falhou: mantém o que já estava na tela, em vez de mostrar "sem pedidos".
+    if (falha && anterior && Object.keys(anterior).length > Object.keys(_dataCache || {}).length) _dataCache = anterior;
+    const data = _dataCache || {};
     const agora = Date.now();
     const limite14dias = agora - (14 * 24 * 60 * 60 * 1000);
 
@@ -10300,7 +10654,8 @@ async function loadAdminData(silencioso = false) {
         if (!p || !p.unidade) return;
         if (p.dataEnvio) {
           const ts = new Date(p.dataEnvio).getTime();
-          if (ts < limite14dias) return;
+          // Pedido NÃO despachado aparece sempre, por mais antigo que seja.
+          if (p.despachado && ts < limite14dias) return;
         }
         if (p.despachado && p.dataDespacho) {
           const despTs = new Date(p.dataDespacho).getTime();
@@ -10320,33 +10675,38 @@ async function loadAdminData(silencioso = false) {
 
   const badge = document.getElementById('novoPedidoBadge');
   if (badge) {
-    const novos = pedidos.filter(p => !_ultimosPedidosVisto.has(p.numeroPedido));
+    const novos = pedidos.filter(p => !_ultimosPedidosVisto.has(p._storageKey));
     if (novos.length > 0 && _ultimosPedidosVisto.size > 0) {
       badge.style.display = 'inline';
       badge.textContent = `● ${novos.length} novo(s) pedido(s)!`;
     }
-    pedidos.forEach(p => { if(p.numeroPedido) _ultimosPedidosVisto.add(p.numeroPedido); });
+    pedidos.forEach(p => _ultimosPedidosVisto.add(p._storageKey)); // pela chave: o número já se repetiu
   }
 
-  if (!silencioso) {
-    document.getElementById('lastUpdate').textContent = "Atualizado em " + new Date().toLocaleTimeString('pt-BR');
-    if (badge) badge.style.display = 'none';
+  const av = document.getElementById('avisoFalhaDados');
+  if (av) {
+    av.style.display = falha ? '' : 'none';
+    av.textContent = falha ? `⚠️ Não consegui ler o banco agora (${falha}). ${pedidos.length ? 'A lista abaixo é da última leitura' + (_dataLidoEm ? ', às ' + new Date(_dataLidoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '') + '.' : 'Os pedidos NÃO sumiram; só não foi possível carregar.'} Aperte 🔄 Atualizar.` : '';
+  }
+  const assinatura = JSON.stringify(pedidos);
+  if (!silencioso || (assinatura !== _painelAssinatura && _painelPodeRedesenhar())) {
+    if (!silencioso && badge) badge.style.display = 'none';
     renderConsolidado(pedidos);
     renderPorUnidade(pedidos);
     _ultimosPedidosAdmin = pedidos;
+    _painelAssinatura = assinatura;
   }
+  document.getElementById('lastUpdate').textContent = falha ? '⚠️ não atualizou' : "Atualizado em " + new Date().toLocaleTimeString('pt-BR');
   iniciarEscutaRecebimentos();
   iniciarEscutaProntosAdmin();
   iniciarEscutaNotas();
   renderPainelRecebimentos();
 
   if (!_adminPollInterval) {
-    // A cada atualização automática, o app relê a coleção inteira do Firestore
-    // (isso conta como 1 leitura por documento salvo). Um intervalo curto,
-    // multiplicado por vários dispositivos com a tela aberta o dia todo, é o que
-    // estourou a cota gratuita diária. 20 min reduz bastante esse consumo sem
-    // deixar o painel desatualizado por muito tempo.
-    _adminPollInterval = setInterval(() => loadAdminData(true), 1200000);
+    // A cada 2 min busca SÓ o que mudou (poucas leituras) e redesenha a lista se
+    // houver novidade; 1x por hora relê tudo, para pegar também as exclusões.
+    let volta = 0;
+    _adminPollInterval = setInterval(() => { volta++; loadAdminData(true, volta % 30 !== 0); }, 120000);
   }
 }
 
@@ -12160,7 +12520,7 @@ async function iniciarFechamentos(forcar) {
     _fech.linhas = linhas.filter(l => !l.loja || /boa viagem/i.test(l.loja));
     _fech.erro = '';
     _fech.lidoEm = Date.now();
-    if (forcar) { _dataCache = null; await loadAllData(); }
+    await atualizarDadosRecentes(); // despachos novos também entram
   } catch(e) {
     if (e.message === 'pin') { try { localStorage.removeItem('acaise_fech_pin'); } catch(_) {} renderFechPin('PIN incorreto.'); return; }
     _fech.erro = e.message;
