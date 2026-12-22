@@ -7,7 +7,7 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<title>Açaí-Se | Central de Pedidos</title>
+<title>Açaí-Se | Central da Franquia</title>
 <!-- Firebase SDK -->
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
@@ -196,8 +196,8 @@
       <img src="acaise-logo.png" alt="Açaí-Se" style="height:32px;display:block">
     </div>
     <div>
-      <h1>Açaí-Se — Central de Pedidos</h1>
-      <div class="sub" id="topbarSub">Sistema de Pedidos</div>
+      <h1>Açaí-Se — Central da Franquia</h1>
+      <div class="sub" id="topbarSub">Gestão completa da operação</div>
     </div>
   </div>
   <div style="display:flex;align-items:center;gap:12px">
@@ -253,6 +253,7 @@
     <div class="tabs" style="margin:12px 0 0">
       <button class="tab-btn active" id="tabBtnFazerPedido" onclick="switchLojaTab('fazerPedido')">📋 Fazer Pedido</button>
       <button class="tab-btn" id="tabBtnMeusPedidos" onclick="switchLojaTab('meusPedidos')">📦 Meus Pedidos</button>
+      <button class="tab-btn" id="tabBtnInfoLoja" onclick="switchLojaTab('informativos')" style="display:none">📢 Informativos</button>
       <button class="tab-btn" id="tabBtnEstoqueLoja" onclick="switchLojaTab('estoque')" style="display:none">🧮 Contagem de Estoque</button>
       <button class="tab-btn" id="tabBtnEmpLoja" onclick="switchLojaTab('emprestimos')" style="display:none">🤝 Empréstimos</button>
       <button class="tab-btn" id="tabBtnAvaliacao" onclick="switchLojaTab('avaliacao')" style="display:none">⭐ Minha Avaliação</button>
@@ -359,6 +360,11 @@
       <div id="acompPainelLoja"><p class="small">Carregando...</p></div>
     </div>
 
+    <!-- INFORMATIVOS da franqueadora -->
+    <div id="lojaTabInfo" class="hidden">
+      <div id="infoPainelLoja"></div>
+    </div>
+
     <!-- EMPRÉSTIMOS entre lojas -->
     <div id="lojaTabEmp" class="hidden">
       <div id="empPainelLoja"></div>
@@ -407,6 +413,7 @@
       <button class="tab-btn" id="tabBtnCompras" onclick="switchAdminTab('compras')">🛒 Lista de Compras</button>
       <button class="tab-btn" id="tabBtnNotas" onclick="switchAdminTab('notas')">📄 Notas e Boletos</button>
       <button class="tab-btn" id="tabBtnEstoqueLojas" onclick="switchAdminTab('estoquelojas')">📦 Estoque Real das Lojas</button>
+      <button class="tab-btn" id="tabBtnInformativos" onclick="switchAdminTab('informativos')">📢 Informativos Franquia</button>
       <button class="tab-btn" id="tabBtnEmprestimos" onclick="switchAdminTab('emprestimos')">🤝 Empréstimos entre Lojas</button>
       <button class="tab-btn" id="tabBtnAgenda" onclick="switchAdminTab('agenda')">📅 Agenda</button>
       <button class="tab-btn" id="tabBtnManual" onclick="switchAdminTab('manual')">📘 Manual do Colaborador</button>
@@ -931,6 +938,10 @@
     </div>
 
     <!-- ABA: ESTOQUE DAS LOJAS (contagens feitas pelas lojas: consumo e sugestão de pedido) -->
+    <div id="tabInformativos" class="hidden">
+      <div id="infoPainelAdmin"></div>
+    </div>
+
     <div id="tabEmprestimos" class="hidden">
       <div id="empPainelAdmin"></div>
     </div>
@@ -1099,7 +1110,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.22-2";
+const APP_VERSION = "2026.12.22-3";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1823,6 +1834,8 @@ function switchLojaTab(tab) {
   document.getElementById('lojaTabEmp').classList.toggle('hidden', tab !== 'emprestimos');
   document.getElementById('tabBtnEmpLoja').classList.toggle('active', tab === 'emprestimos');
   if (tab === 'emprestimos') empAbrirLoja();
+  document.getElementById('lojaTabInfo').classList.toggle('hidden', tab !== 'informativos');
+  document.getElementById('tabBtnInfoLoja').classList.toggle('active', tab === 'informativos');
   if (tab === 'acomp') acompLojaIniciar();
   if (tab === 'estoque') estqIniciar('estqPainelLoja', currentUser);
   if (tab === 'meusPedidos') carregarMeusPedidos();
@@ -2317,38 +2330,6 @@ let _supervCfg = null;
 // ── Recado da franqueadora para as lojas ─────────────────────────────────────
 // Aparece UMA vez por aparelho/loja ao abrir a tela de pedidos (até "Entendi").
 // Para um recado novo: trocar o id e o texto. Para desligar: ativo = false.
-const AVISO_LOJA = { id: '2026-12-16-ajustes', ativo: true, ate: '2026-12-31' };
-function htmlAvisoLoja(loja) {
-  const temAvaliacao = !!SUPERV_MAPA[loja];
-  const bloco = (ic, tit, txt) => `<div style="display:flex;gap:12px;align-items:flex-start;margin-top:14px"><div style="font-size:24px;line-height:1">${ic}</div><div><div style="font-weight:700;color:#5B2D8E;font-size:15px">${tit}</div><div style="font-size:14px;color:#444;margin-top:3px;line-height:1.45">${txt}</div></div></div>`;
-  return `<div style="font-size:19px;font-weight:700;color:#5B2D8E">💜 Recado da Franqueadora</div>
-    <div style="font-size:14px;color:#555;margin-top:6px">Olá, equipe <strong>${escHtml(loja)}</strong>! Alguns recados rápidos antes do seu pedido:</div>
-    ${bloco('🥩', 'Ajuste em algumas proteínas', 'O custo de algumas proteínas subiu bastante nos nossos fornecedores. Para manter a qualidade e o padrão que vocês conhecem, fizemos ajustes pontuais em alguns itens, como <strong>Filé Mignon, Carne Desfiada e Camarão</strong>.')}
-    ${bloco('⏰', 'Fique de olho no horário do pedido', 'Para a mercadoria chegar no dia certo, faça o pedido <strong>até as 18h do dia anterior à entrega</strong>. Pedidos depois desse horário ficam em análise e podem seguir só na próxima entrega. Assim ninguém fica sem mercadoria. 😉')}
-    ${temAvaliacao ? bloco('⭐', 'Acompanhe a supervisão da sua loja', 'Na aba <strong>“⭐ Minha Avaliação”</strong> você vê todas as supervisões feitas na unidade, a nota e as pendências que ainda precisam ser resolvidas.') : ''}
-    <div style="font-size:14px;color:#555;margin-top:16px">Qualquer dúvida, é só falar com a gente. Bons pedidos! 💜</div>`;
-}
-function mostrarAvisoLoja() {
-  if (!AVISO_LOJA.ativo || currentRole !== 'loja' || !currentUser) return;
-  if (UNIDADES_CLIENTES.includes(currentUser) || isUnidadeInterna(currentUser) || currentUser === 'EVENTOS') return;
-  if (AVISO_LOJA.ate && new Date() > new Date(AVISO_LOJA.ate + 'T23:59:59')) return;
-  const chave = 'acaise_aviso_' + AVISO_LOJA.id + '_' + currentUser;
-  try { if (localStorage.getItem(chave)) return; } catch(e) {}
-  if (document.getElementById('avisoLojaModal')) return;
-  const m = document.createElement('div');
-  m.id = 'avisoLojaModal';
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(40,20,70,.55);z-index:6000;display:flex;align-items:center;justify-content:center;padding:16px';
-  m.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:460px;width:100%;max-height:92vh;overflow:auto;padding:22px 22px 18px;box-shadow:0 10px 34px rgba(0,0,0,.3);border-top:6px solid #5B2D8E">
-    ${htmlAvisoLoja(currentUser)}
-    <button class="btn" style="width:100%;margin-top:18px;font-size:16px;padding:12px" onclick="fecharAvisoLoja()">Entendi 👍</button></div>`;
-  document.body.appendChild(m);
-}
-function fecharAvisoLoja() {
-  try { localStorage.setItem('acaise_aviso_' + AVISO_LOJA.id + '_' + currentUser, new Date().toISOString()); } catch(e) {}
-  const m = document.getElementById('avisoLojaModal'); if (m) m.remove();
-  try { registrarLog('aviso_lido', `💜 ${currentUser} leu o recado ${AVISO_LOJA.id}`, currentUser, currentUser); } catch(e) {}
-}
-
 function mostrarAbaAvaliacaoSeTiver() {
   const b = document.getElementById('tabBtnAvaliacao');
   if (b) b.style.display = SUPERV_MAPA[currentUser] ? '' : 'none';
@@ -2358,6 +2339,8 @@ function mostrarAbaAvaliacaoSeTiver() {
   if (be) be.style.display = estqLojaTemAba(currentUser) ? '' : 'none';
   const bac = document.getElementById('tabBtnAcompLoja');
   if (bac) bac.style.display = acompLojaTemAba(currentUser) ? '' : 'none';
+  const binf = document.getElementById('tabBtnInfoLoja');
+  if (binf) binf.style.display = acompLojaTemAba(currentUser) ? '' : 'none';
   const bemp = document.getElementById('tabBtnEmpLoja');
   if (bemp) bemp.style.display = empLojaTemAba(currentUser) ? '' : 'none';
   const bm = document.getElementById('tabBtnMesasLoja');
@@ -2813,7 +2796,7 @@ function baixarPdfSuperv(visitaId) {
           <td style="padding:5px 0;text-align:right;white-space:nowrap;font-weight:600;color:${cor}">${r}</td></tr>`; }).join('')}</table>`).join('')}
     ${v.observacao ? `<h3 style="font-size:14px;color:#5B2D8E;margin:18px 0 6px">Observação</h3><div style="font-size:13px;white-space:pre-wrap">${escHtml(v.observacao)}</div>` : ''}
     ${v.formVersao === 1 ? '<p style="font-size:11px;color:#888;margin-top:14px">Visita feita no formulário antigo: as perguntas que saíram do formulário atual não aparecem aqui e não entram na nota.</p>' : ''}
-    <div style="margin-top:18px;font-size:11px;color:#888;text-align:center">Açaí-Se Franquias • Central de Pedidos</div>
+    <div style="margin-top:18px;font-size:11px;color:#888;text-align:center">Açaí-Se Franquias • Central da Franquia</div>
   </div>`;
   document.body.appendChild(ov);
 }
@@ -3830,6 +3813,7 @@ function recebimentoAindaNaoChegou(i) {
 function iniciarAvisosPedidosLoja() {
   iniciarEscutaProntosLoja();
   empIniciarEscuta();
+  infoIniciarLoja();
   verificarRecebimentosPendentes();
   if (_recPend.intervalo) clearInterval(_recPend.intervalo);
   _recPend.intervalo = setInterval(verificarRecebimentosPendentes, 15 * 60000);
@@ -4066,7 +4050,7 @@ function atualizarAlertaMenu() {
 }
 
 function switchAdminTab(tab) {
-  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Precificacao','Supervisoes','Agenda','Mesas','EstoqueLojas','Emprestimos','Manual'].forEach(t => {
+  ['Pedidos','Entradas','Itens','Cadastros','Relatorios','Boletos','Producao','Compras','Log','Notas','Fechamentos','Margens','Precificacao','Supervisoes','Agenda','Mesas','EstoqueLojas','Emprestimos','Informativos','Manual'].forEach(t => {
     const el = document.getElementById('tab'+t);
     const btn = document.getElementById('tabBtn'+t);
     if(el) el.classList.toggle('hidden', tab !== t.toLowerCase());
@@ -4092,6 +4076,7 @@ function switchAdminTab(tab) {
   if (tab === 'agenda') { agendaIniciar('agendaPainelAdmin'); }
   if (tab === 'estoquelojas') { iniciarEstoqueLojas(); }
   if (tab === 'emprestimos') { empIniciarAdmin(); }
+  if (tab === 'informativos') { infoIniciarAdmin(); }
   if (tab === 'manual') { iniciarManual(); }
   if (tab === 'mesas') { mesasIniciar('mesasPainelAdmin', MESA_LOJAS[0]); } else if (currentRole === 'admin') { mesasParar(); }
 }
@@ -5338,6 +5323,163 @@ function estqLevarParaPedido() {
   try { updateOrderTotal(); } catch(e) {}
   switchLojaTab('fazerPedido');
   if (fora.length) alert('Estes itens não estão no seu catálogo de pedido (fale com a franqueadora):\n\n' + fora.join('\n'));
+}
+
+// ─── 📢 INFORMATIVOS FRANQUIA (v2026.12.22-3, Borja) ────────────────────────
+// A franqueadora escreve um informativo; ele abre como janela na tela da loja
+// até alguém confirmar "Li e entendi" com o nome (vale para todos os aparelhos
+// da loja). Todos ficam na aba "Informativos". O painel mostra loja por loja:
+// confirmou (quem e quando), só abriu, ou ainda não abriu.
+// Coleção 'acaise_informativos': { titulo, texto, criadoEm, por, ativo,
+//   lojas: null (todas) | [nomes], leituras: { <LOJA>: {visto, lido, quem} } }
+// Substitui o antigo AVISO_LOJA, que era fixo no código.
+const _colInfo = _db.collection('acaise_informativos');
+let _info = { u: null, lista: [], unsub: null, depois: new Set(), erro: '', form: null };
+
+function infoLimpar(id, d) {
+  if (!d || !d.titulo || !d.texto) return null;
+  return { id, titulo: String(d.titulo), texto: String(d.texto), criadoEm: String(d.criadoEm || ''), por: String(d.por || ''), ativo: d.ativo !== false,
+    editadoEm: d.editadoEm ? String(d.editadoEm) : '', lojas: Array.isArray(d.lojas) ? d.lojas.map(String) : null, leituras: d.leituras && typeof d.leituras === 'object' ? d.leituras : {} };
+}
+function infoParaLoja(i, u) { return i.ativo && (!i.lojas || i.lojas.includes(u)); }
+function infoLeitura(i, u) { return i.leituras[u] || {}; }
+// Texto digitado → HTML: tudo escapado; *negrito*, links https e quebras de linha.
+function infoHtml(t) {
+  return escHtml(t).replace(/\*\*?([^*\n]+)\*\*?/g, '<strong>$1</strong>')
+    .replace(/https:\/\/[^\s<]+/g, l => `<a href="${l}" target="_blank" rel="noopener">${l}</a>`).replace(/\n/g, '<br>');
+}
+function infoOuvir(query, aoMudar) {
+  _info.unsub = query.onSnapshot(s => {
+    _info.lista = []; _info.erro = '';
+    s.forEach(d => { const i = infoLimpar(d.id, d.data()); if (i) _info.lista.push(i); });
+    _info.lista.sort((a, b) => b.criadoEm.localeCompare(a.criadoEm));
+    aoMudar();
+  }, e => { console.warn('Informativos:', e); _info.erro = e.message || 'sem conexão'; aoMudar(); });
+}
+function infoParar() {
+  if (_info.unsub) { try { _info.unsub(); } catch(e) {} }
+  _info = { u: null, lista: [], unsub: null, depois: new Set(), erro: '', form: null };
+  document.getElementById('infoModal')?.remove();
+  ['infoPainelLoja', 'infoPainelAdmin'].forEach(x => { const el = document.getElementById(x); if (el) el.innerHTML = ''; });
+}
+
+// ── Loja ────────────────────────────────────────────────────────────────────
+function infoIniciarLoja() {
+  infoParar();
+  if (currentRole !== 'loja' || !acompLojaTemAba(currentUser)) return;
+  _info.u = currentUser;
+  infoOuvir(_colInfo.where('ativo', '==', true), infoAtualizarLoja);
+}
+function infoAtualizarLoja() {
+  if (!_info.u) return;
+  const n = _info.lista.filter(i => infoParaLoja(i, _info.u) && !infoLeitura(i, _info.u).lido).length;
+  const b = document.getElementById('tabBtnInfoLoja');
+  if (b) b.innerHTML = '📢 Informativos' + (n ? ` <span class="tab-badge">${n}</span>` : '');
+  infoRenderLoja(); infoMostrarJanela();
+}
+function infoMarcar(id, dados) { // grava só os campos desta loja: duas lojas lendo juntas não se atrapalham
+  const u = _info.u, args = [];
+  Object.entries(dados).forEach(([k, v]) => args.push(new firebase.firestore.FieldPath('leituras', u, k), v));
+  return _colInfo.doc(id).update(...args);
+}
+function infoMostrarJanela() {
+  const u = _info.u, aberta = document.getElementById('infoModal');
+  const i = _info.lista.filter(x => infoParaLoja(x, u) && !infoLeitura(x, u).lido && !_info.depois.has(x.id)).pop(); // o mais antigo primeiro
+  if (aberta && i && aberta.dataset.id === i.id && aberta.dataset.v === i.titulo + i.texto) return; // não apaga o nome sendo digitado
+  aberta?.remove();
+  if (!i || currentRole !== 'loja') return;
+  const m = document.createElement('div');
+  m.id = 'infoModal'; m.dataset.id = i.id; m.dataset.v = i.titulo + i.texto;
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(40,20,70,.6);z-index:6000;display:flex;align-items:center;justify-content:center;padding:16px';
+  m.innerHTML = `<div style="background:#fff;border-radius:14px;max-width:500px;width:100%;max-height:92vh;overflow:auto;padding:22px 20px 18px;box-shadow:0 10px 34px rgba(0,0,0,.35);border-top:8px solid #5B2D8E">
+    <div class="small" style="font-weight:700;color:#8E5BC4">📢 INFORMATIVO DA FRANQUEADORA</div>
+    <div style="font-size:21px;font-weight:800;color:#5B2D8E;margin-top:4px">${escHtml(i.titulo)}</div>
+    <div style="font-size:15px;color:#333;line-height:1.5;margin-top:12px;overflow-wrap:anywhere">${infoHtml(i.texto)}</div>
+    <div class="field" style="margin:16px 0 0"><label>Quem está lendo?</label><input id="infoQuem" maxlength="60" placeholder="Seu nome"></div>
+    <button class="btn" id="infoOk" style="width:100%;margin-top:12px;font-size:16px;padding:13px;background:#2E7D32">✅ Li e entendi</button>
+    <button class="btn btn-secondary" id="infoDepois" style="width:100%;margin-top:8px">Ler depois</button></div>`;
+  document.body.appendChild(m);
+  document.getElementById('infoOk').onclick = () => infoConfirmar(i.id, 'infoQuem', 'infoOk');
+  document.getElementById('infoDepois').onclick = () => { _info.depois.add(i.id); m.remove(); infoMostrarJanela(); };
+  if (!infoLeitura(i, u).visto) infoMarcar(i.id, { visto: new Date().toISOString() }).catch(e => console.warn('Informativo visto:', e));
+}
+async function infoConfirmar(id, campo, botao) {
+  const inp = document.getElementById(campo), b = document.getElementById(botao), quem = inp.value.trim();
+  if (!quem) { alert('Escreva seu nome para confirmar a leitura.'); inp.focus(); return; }
+  const txt = b.textContent; b.disabled = true; b.textContent = 'Salvando...';
+  try { await infoMarcar(id, { lido: new Date().toISOString(), quem: quem.slice(0, 60) }); }
+  catch(e) { b.disabled = false; b.textContent = txt; alert('Não consegui registrar a leitura. Confira a internet e tente de novo.'); }
+}
+function infoRenderLoja() {
+  const el = document.getElementById('infoPainelLoja'); if (!el || !_info.u) return;
+  const l = _info.lista.filter(i => infoParaLoja(i, _info.u));
+  el.innerHTML = `<div style="background:#5B2D8E;color:#fff;border-radius:8px;padding:12px 16px;margin:12px 0"><div style="font-size:18px;font-weight:700">📢 Informativos Franquia</div><div style="font-size:12.5px;opacity:.9;margin-top:3px">Avisos da franqueadora para a sua loja.</div></div>
+    ${_info.erro ? '<p class="small" style="color:#C62828">⚠️ Não consegui atualizar os informativos. Confira a internet.</p>' : ''}
+    ${l.length ? l.map(i => { const r = infoLeitura(i, _info.u); return `<div style="border:1px solid #E1D5EE;border-left:5px solid ${r.lido ? '#2E7D32' : '#E65100'};border-radius:8px;padding:14px;margin-bottom:10px;background:#fff">
+      <div style="font-size:17px;font-weight:700;color:#5B2D8E">${escHtml(i.titulo)}</div><div class="small">${fmtDataHora(i.criadoEm)}</div>
+      <div style="margin-top:8px;line-height:1.5;overflow-wrap:anywhere">${infoHtml(i.texto)}</div>
+      <div style="margin-top:10px">${r.lido ? `<span class="small" style="color:#2E7D32;font-weight:600">✅ Lido por ${escHtml(r.quem || '—')} em ${fmtDataHora(r.lido)}</span>` : `<button class="btn btn-xs" onclick="infoReabrir(${_info.lista.indexOf(i)})">Confirmar leitura</button>`}</div></div>`; }).join('') : '<p class="small">Nenhum informativo no momento.</p>'}`;
+}
+function infoReabrir(n) { const i = _info.lista[n]; if (!i) return; _info.depois = new Set(_info.lista.filter(x => x.id !== i.id).map(x => x.id)); infoMostrarJanela(); }
+
+// ── Franqueadora ────────────────────────────────────────────────────────────
+function infoIniciarAdmin() {
+  const el = document.getElementById('infoPainelAdmin'); if (!el) return;
+  if (_info.unsub && document.getElementById('infoAdmLista')) { if (!_info.form) infoFormAdmin(); infoRenderAdmin(); return; }
+  infoParar();
+  el.innerHTML = `<p class="small">O informativo abre na tela das lojas até alguém confirmar a leitura com o nome. Aqui você acompanha loja por loja, em tempo real.</p>
+    <div id="infoAdmForm"></div><div id="infoAdmLista"><p class="small">Carregando...</p></div>`;
+  infoFormAdmin();
+  infoOuvir(_colInfo, infoRenderAdmin);
+}
+function infoLojasRede() { return nomesUnidadesAtivas().filter(acompLojaTemAba); }
+function infoFormAdmin() {
+  const el = document.getElementById('infoAdmForm'), f = _info.form; if (!el) return;
+  if (_funcaoAdmin !== 'socio') { el.innerHTML = '<p class="small">Só os sócios publicam informativos.</p>'; return; }
+  if (!f) { el.innerHTML = '<button class="btn" onclick="infoNovo()">➕ Novo informativo</button>'; return; }
+  el.innerHTML = `<div class="card" style="border:2px solid #B39DDB"><h3 style="margin-top:0">${f.id ? 'Editar informativo' : 'Novo informativo'}</h3>
+    <div class="field"><label>Título</label><input id="infoTit" maxlength="90" value="${escHtml(f.titulo)}"></div>
+    <div class="field"><label>Mensagem</label><textarea id="infoTxt" rows="8" maxlength="4000" style="width:100%">${escHtml(f.texto)}</textarea><div class="small">Para negrito, coloque entre asteriscos: *assim*.</div></div>
+    ${f.id ? '<label class="small" style="display:block;margin-bottom:10px"><input type="checkbox" id="infoZerar"> Pedir para todas as lojas lerem de novo</label>' : `<div class="field"><label>Para quais lojas?</label><div class="small" style="margin-bottom:4px">Nenhuma marcada = todas.</div><div style="display:flex;flex-wrap:wrap;gap:6px 14px">${infoLojasRede().map(u => `<label style="font-weight:400;display:flex;gap:5px;align-items:center"><input type="checkbox" class="infoDest" value="${escHtml(u)}" style="width:auto"> ${escHtml(u)}</label>`).join('')}</div></div>`}
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="infoPub" onclick="infoPublicar()">${f.id ? '💾 Salvar' : '📢 Enviar para as lojas'}</button><button class="btn btn-secondary" onclick="_info.form=null;infoFormAdmin()">Cancelar</button></div></div>`;
+}
+function infoNovo() { _info.form = { titulo: '', texto: '' }; infoFormAdmin(); }
+function infoEditar(n) { const i = _info.lista[n]; if (!i) return; _info.form = { id: i.id, titulo: i.titulo, texto: i.texto }; infoFormAdmin(); document.getElementById('infoAdmForm').scrollIntoView(); }
+async function infoPublicar() {
+  const f = _info.form, b = document.getElementById('infoPub'); if (!f || b.disabled) return;
+  const titulo = document.getElementById('infoTit').value.trim(), texto = document.getElementById('infoTxt').value.trim();
+  if (!titulo || !texto) { alert('Preencha o título e a mensagem.'); return; }
+  const lojas = [...document.querySelectorAll('.infoDest:checked')].map(x => x.value), zerar = !!document.getElementById('infoZerar')?.checked;
+  if (!f.id && !confirm(`Enviar "${titulo}" para ${lojas.length ? lojas.join(', ') : 'TODAS as lojas'}?`)) return;
+  b.disabled = true;
+  try {
+    if (f.id) await _colInfo.doc(f.id).update({ titulo, texto, editadoEm: new Date().toISOString(), ...(zerar ? { leituras: {} } : {}) });
+    else { if (!f.novoId) f.novoId = _colInfo.doc().id; await _colInfo.doc(f.novoId).set({ titulo, texto, criadoEm: new Date().toISOString(), por: 'Sócio', ativo: true, lojas: lojas.length ? lojas : null, leituras: {} }); }
+    _info.form = null; infoFormAdmin();
+  } catch(e) { b.disabled = false; alert('Não consegui salvar: ' + e.message); }
+}
+async function infoAtivar(n, ativo) {
+  const i = _info.lista[n]; if (!i) return;
+  if (!ativo && !confirm(`Encerrar "${i.titulo}"? Ele sai da tela das lojas; as leituras continuam guardadas aqui.`)) return;
+  try { await _colInfo.doc(i.id).update({ ativo }); } catch(e) { alert('Não consegui salvar: ' + e.message); }
+}
+function infoRenderAdmin() {
+  const el = document.getElementById('infoAdmLista'); if (!el) return;
+  const socio = _funcaoAdmin === 'socio';
+  const cartao = i => {
+    const n = _info.lista.indexOf(i), rede = infoLojasRede(), alvo = i.lojas || [...new Set([...rede, ...Object.keys(i.leituras)])];
+    const lidas = alvo.filter(u => infoLeitura(i, u).lido), vistas = alvo.filter(u => !infoLeitura(i, u).lido && infoLeitura(i, u).visto), nada = alvo.filter(u => !infoLeitura(i, u).lido && !infoLeitura(i, u).visto);
+    const caixa = (t, cor, f, l, fn) => `<div style="flex:1;min-width:210px;background:${f};border-radius:8px;padding:10px 12px"><div style="font-weight:700;color:${cor}">${t}: ${l.length}</div>${l.map(u => `<div style="font-size:13px;margin-top:4px"><strong>${escHtml(u)}</strong>${fn ? ' <span class="small">' + fn(infoLeitura(i, u)) + '</span>' : ''}</div>`).join('')}</div>`;
+    return `<div class="card" style="margin-top:12px;border-left:5px solid ${i.ativo ? '#5B2D8E' : '#BDBDBD'}">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><strong style="font-size:17px;color:#5B2D8E">${escHtml(i.titulo)}</strong><strong style="color:${lidas.length === alvo.length ? '#2E7D32' : '#E65100'}">${lidas.length} de ${alvo.length} lojas leram</strong></div>
+      <div class="small">Enviado em ${fmtDataHora(i.criadoEm)}${i.editadoEm ? ` • editado em ${fmtDataHora(i.editadoEm)}` : ''} • ${i.lojas ? 'só para ' + escHtml(i.lojas.join(', ')) : 'todas as lojas'}</div>
+      <details style="margin:8px 0"><summary class="small" style="cursor:pointer;font-weight:600">Ver mensagem</summary><div style="margin-top:6px;line-height:1.5;overflow-wrap:anywhere">${infoHtml(i.texto)}</div></details>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${caixa('✅ Leram', '#2E7D32', '#E8F5E9', lidas, r => `${escHtml(r.quem || '—')}, ${fmtDataHora(r.lido)}`)}${caixa('👀 Abriram, sem confirmar', '#E65100', '#FFF3E0', vistas, r => fmtDataHora(r.visto))}${caixa('⏳ Ainda não abriram', '#C62828', '#FFEBEE', nada)}</div>
+      ${socio ? `<div style="display:flex;gap:8px;margin-top:10px"><button class="btn btn-secondary btn-xs" onclick="infoEditar(${n})">✏️ Editar</button><button class="btn btn-secondary btn-xs" onclick="infoAtivar(${n}, ${!i.ativo})">${i.ativo ? 'Encerrar' : 'Reativar'}</button></div>` : ''}</div>`;
+  };
+  const at = _info.lista.filter(i => i.ativo), enc = _info.lista.filter(i => !i.ativo);
+  el.innerHTML = (_info.erro ? `<p class="small" style="color:#C62828">⚠️ Não consegui atualizar (${escHtml(_info.erro)}).</p>` : '') + (at.map(cartao).join('') || '<p class="small">Nenhum informativo ativo.</p>')
+    + (enc.length ? `<details style="margin-top:14px"><summary style="cursor:pointer;font-weight:600;color:#5B2D8E">Encerrados (${enc.length})</summary>${enc.map(cartao).join('')}</details>` : '');
 }
 
 // ─── 🤝 EMPRÉSTIMOS ENTRE LOJAS (v2026.12.22-2, Borja) ──────────────────────
@@ -9057,7 +9199,6 @@ async function doLogin() {
       renderPrazoPedidoBanner();
       aplicarModoGalpao();
       mostrarAbaAvaliacaoSeTiver();
-      mostrarAvisoLoja();
       iniciarAvisosPedidosLoja();
       if (_lojaPollInterval) clearInterval(_lojaPollInterval);
       _lojaPollInterval = setInterval(atualizarCatalogoLojaSemPerderDigitado, 60000); // a cada 1min
@@ -9110,7 +9251,7 @@ function logout() {
   { const ac = document.getElementById('acompPainelLoja'); if (ac) ac.innerHTML = '<p class="small">Carregando...</p>'; _acomp.dia = null; }
   mesasParar(); { const mp = document.getElementById('mesasPainelLoja'); if (mp) mp.innerHTML = ''; }
   { const po = document.getElementById('supervPrintOverlay'); if (po) po.remove(); }
-  { const av = document.getElementById('avisoLojaModal'); if (av) av.remove(); }
+  infoParar();
   { const mp = document.getElementById('meusPedidosLista'); if (mp) { mp.innerHTML = '<p class="small">Carregando...</p>'; mp._pedidos = []; } }
   pararEscutaRecebimentos();
   pararAvisosPedidosLoja();
@@ -9125,7 +9266,7 @@ function logout() {
   document.getElementById('loginScreen').classList.remove('hidden');
   document.getElementById('logoutBtn').style.display = 'none';
   document.getElementById('sinoContas').style.display = 'none';
-  document.getElementById('topbarSub').textContent = "Central de Pedidos";
+  document.getElementById('topbarSub').textContent = "Gestão completa da operação";
   document.getElementById('loginPass').value = "";
   if (_adminPollInterval) { clearInterval(_adminPollInterval); _adminPollInterval = null; }
   if (_lojaPollInterval) { clearInterval(_lojaPollInterval); _lojaPollInterval = null; }
@@ -9181,7 +9322,6 @@ async function restaurarSessao() {
       renderPrazoPedidoBanner();
       aplicarModoGalpao();
       mostrarAbaAvaliacaoSeTiver();
-      mostrarAvisoLoja();
       iniciarAvisosPedidosLoja();
       if (_lojaPollInterval) clearInterval(_lojaPollInterval);
       _lojaPollInterval = setInterval(atualizarCatalogoLojaSemPerderDigitado, 60000); // a cada 1min
