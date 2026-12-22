@@ -1087,7 +1087,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.21-5";
+const APP_VERSION = "2026.12.22-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -12152,12 +12152,14 @@ async function iniciarFechamentos(forcar) {
   } catch(e) {}
   try { await loadItemState(); } catch(e) {}
   if (!fechPin()) { renderFechPin(); return; }
-  if (_fech.linhas && !forcar) { renderFechamentos(); return; }
-  alvo.innerHTML = '<p class="small">Carregando fechamentos...</p>';
+  // Sempre lê de novo ao abrir a aba: antes reaproveitava a 1ª leitura, e o
+  // fechamento lançado depois aparecia como "não feito" (22/12/2026).
+  if (!_fech.linhas || forcar) alvo.innerHTML = '<p class="small">Carregando fechamentos...</p>';
   try {
     const linhas = await fechRpc('est_ler', { p_pin: fechPin(), p_desde: '2026-09-01' });
     _fech.linhas = linhas.filter(l => !l.loja || /boa viagem/i.test(l.loja));
     _fech.erro = '';
+    _fech.lidoEm = Date.now();
     if (forcar) { _dataCache = null; await loadAllData(); }
   } catch(e) {
     if (e.message === 'pin') { try { localStorage.removeItem('acaise_fech_pin'); } catch(_) {} renderFechPin('PIN incorreto.'); return; }
@@ -12165,6 +12167,13 @@ async function iniciarFechamentos(forcar) {
   }
   renderFechamentos();
 }
+
+// Aba deixada aberta (de um dia para o outro): ao voltar para ela, lê de novo.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !_fech.lidoEm || Date.now() - _fech.lidoEm < 60000) return;
+  const aba = document.getElementById('tabFechamentos');
+  if (aba && aba.offsetParent !== null) iniciarFechamentos();
+});
 
 function renderFechPin(erro) {
   document.getElementById('fechPainel').innerHTML = `
@@ -12255,7 +12264,7 @@ function fechCustoUnit(fid) {
   return preco / fator;
 }
 
-function setFechPeriodo(campo, v) { _fech[campo] = v; renderFechamentos(); }
+function setFechPeriodo(campo, v) { _fech[campo] = v; _fech.periodoManual = true; renderFechamentos(); }
 
 async function salvarFechCfg() {
   const v = parseFloat(String(document.getElementById('fechPesoCreme').value).replace(',', '.'));
@@ -12279,6 +12288,8 @@ function renderFechamentos() {
   const diasReais = Object.keys(vendas).sort();
   const primeiro = diasReais[0] || diasCont[0] || ontem;
   const ultimo = diasCont[diasCont.length - 1] || ontem;
+  // Sem período escolhido à mão, acompanha o último dia lançado
+  if (!_fech.periodoManual) { _fech.fim = ultimo; _fech.ini = null; }
   if (!_fech.fim) _fech.fim = ultimo;
   if (!_fech.ini) _fech.ini = [fechAddDias(_fech.fim, -6), fechAddDias(primeiro, 1)].sort().pop();
   const ini = _fech.ini, fim = _fech.fim;
@@ -12351,9 +12362,10 @@ function renderFechamentos() {
       <div class="field" style="margin:0"><label>De</label><input type="date" value="${ini}" onchange="setFechPeriodo('ini', this.value)"></div>
       <div class="field" style="margin:0"><label>Até</label><input type="date" value="${fim}" onchange="setFechPeriodo('fim', this.value)"></div>
       <button class="btn btn-secondary" onclick="iniciarFechamentos(true)">🔄 Atualizar</button>
-      <span class="small" style="margin-left:auto">Fechamentos desde ${fechRotulo(primeiro)} • <a href="#" onclick="trocarFechPin();return false">trocar PIN</a></span>
+      <span class="small" style="margin-left:auto">${_fech.lidoEm ? `Lido às ${new Date(_fech.lidoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} • ` : ''}Fechamentos desde ${fechRotulo(primeiro)} • <a href="#" onclick="trocarFechPin();return false">trocar PIN</a></span>
     </div>
-    ${ontemSemFechamento ? `<div style="background:#FFEBEE;border-left:4px solid #C62828;padding:10px 12px;border-radius:6px;margin-bottom:12px;color:#B71C1C"><strong>⚠️ A loja não fez o fechamento de ontem (${fechRotulo(ontem)}).</strong> Sem ele, o consumo e o CMV ficam incompletos.</div>` : ''}
+    ${_fech.erro ? `<div style="background:#FFF8E1;border-left:4px solid #F57F17;padding:10px 12px;border-radius:6px;margin-bottom:12px"><strong>⚠️ Não consegui atualizar agora (${escHtml(_fech.erro)}).</strong> Os dados abaixo são da última leitura. Aperte 🔄 Atualizar.</div>` : ''}
+    ${ontemSemFechamento && !_fech.erro ? `<div style="background:#FFEBEE;border-left:4px solid #C62828;padding:10px 12px;border-radius:6px;margin-bottom:12px;color:#B71C1C"><strong>⚠️ A loja não fez o fechamento de ontem (${fechRotulo(ontem)}).</strong> Sem ele, o consumo e o CMV ficam incompletos.</div>` : ''}
 
     <h3 style="margin:8px 0">💰 Financeiro</h3>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
