@@ -563,13 +563,14 @@
 
     <!-- ABA: GESTÃO DE ITENS -->
     <div id="tabItens" class="hidden">
-      <p class="small">Edite custo, venda, disponível e lojas direto na linha e aperte <strong>💾 Salvar</strong> ao lado (a linha fica amarela até salvar; tudo fica no Log e os outros aparelhos se atualizam sozinhos). Para cadastrar novos produtos, use a aba <strong>📝 Cadastros</strong>.</p>
+      <p class="small">A chave <strong>Disponível</strong> salva na hora. Custo, venda e lojas: edite na linha e aperte <strong>💾 Salvar</strong> ao lado (fica amarela até salvar). Tudo fica no Log. Não usa mais um item? <strong>🗑️ Excluir</strong>. Para cadastrar novos produtos, use a aba <strong>📝 Cadastros</strong>.</p>
 
       <div class="field" style="max-width:260px">
         <label>Filtrar por categoria</label>
         <select id="filtroCategoria" onchange="renderGestaoItens()"></select>
       </div>
       <button class="btn btn-secondary" id="btnOrgCat" onclick="abrirOrganizarCategorias()" style="margin-bottom:12px;background:#EDE7F6;border:1px solid #B39DDB">🗂️ Organizar categorias</button>
+      <button class="btn btn-secondary" onclick="abrirExcluirItens()" style="margin-bottom:12px;background:#FFEBEE;border:1px solid #EF9A9A">🗑️ Excluir itens</button>
       <details style="margin-bottom:12px"><summary class="small" style="cursor:pointer;font-weight:600;color:#5B2D8E;padding:6px 0">⚙️ Ações em massa (reativar, restringir, resetar, exportar/importar)</summary>
       <div style="display:flex;gap:8px;margin:8px 0 4px;flex-wrap:wrap">
         <button class="btn btn-secondary" onclick="reativarTodosItens()">✅ Reativar todos os itens</button>
@@ -578,7 +579,6 @@
         <button class="btn btn-secondary" onclick="exportarCatalogoCSV()" style="background:#E8F5E9;border:1px solid #A5D6A7">📥 Exportar lista completa (Excel/CSV)</button>
         <button class="btn btn-secondary" onclick="document.getElementById('importCatalogoInput').click()" style="background:#E3F2FD;border:1px solid #90CAF9">📤 Importar atualização de preços (CSV)</button>
         <input type="file" id="importCatalogoInput" accept=".csv" style="display:none" onchange="importarAtualizacaoCatalogo(this.files[0])">
-        <button class="btn btn-secondary" onclick="aplicarAtualizacaoPrecos20260930()" style="background:#D1C4E9;border:1px solid #9575CD">📋 Aplicar atualização de preços (30/09)</button>
       </div></details>
       <div id="syncMsg" class="small" style="margin-bottom:8px"></div>
       <div id="importMsg" class="small" style="margin-bottom:8px"></div>
@@ -1110,7 +1110,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.22-3";
+const APP_VERSION = "2026.12.23-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -1530,9 +1530,12 @@ function organizarCatalogo() {
   const novo = {};
   CATEGORIAS_ORDEM.forEach(c => { novo[c] = []; });
   const vistos = new Set();
-  Object.entries(CATALOGO).forEach(([cat, arr]) => (arr || []).forEach(it => {
+  const fontes = [...Object.entries(CATALOGO), ...Object.values(_itensExcluidos).map(it => [it._cat, [it]])];
+  fontes.forEach(([cat, arr]) => (arr || []).forEach(it => {
     if (!it || vistos.has(it.id)) return;
     vistos.add(it.id);
+    if (itemState && itemState[it.id] && itemState[it.id].excluido) { it._cat = cat; _itensExcluidos[it.id] = it; return; }
+    delete _itensExcluidos[it.id];
     const ov = itemState && itemState[it.id] && itemState[it.id].categoria;
     let dest;
     if (ov && CATEGORIAS_ORDEM.includes(ov)) dest = ov;
@@ -5150,7 +5153,7 @@ async function estqIniciar(alvoId, unidade) {
     entradas.forEach(p => Object.entries(p.itens || {}).forEach(([id, it]) => { add(id, it.nome).chegou += Number(it.qtd) || 0; }));
     recentes.forEach(p => Object.entries(p.itens || {}).forEach(([id, it]) => { add(id, it.nome).media28 += (Number(it.qtd) || 0) / ESTQ_JANELA_MEDIA; }));
     const ordemCat = Object.keys(CATALOGO);
-    _estq.itens = Object.values(mapa).sort((a, b) => {
+    _estq.itens = Object.values(mapa).filter(i => !_itensExcluidos[i.id]).sort((a, b) => {
       const ca = ordemCat.indexOf(a.cat), cb = ordemCat.indexOf(b.cat);
       return (ca < 0 ? 99 : ca) - (cb < 0 ? 99 : cb) || a.nome.localeCompare(b.nome, 'pt-BR');
     });
@@ -6230,18 +6233,28 @@ async function cadastrarNovoProduto() {
 
   const id = cat.replace(/\s/g,'').slice(0,4) + '_' + Date.now();
   const novoItem = { id, nome, preco: venda, estoqueCentral: 0 };
-  if (!CATALOGO[cat]) CATALOGO[cat] = [];
-  CATALOGO[cat].push(novoItem);
-  organizarCatalogo();
-  itemState[id] = { disponivel: visivel, custo: custo||null, venda };
-  await saveItemState();
+  // Grava SÓ este item. Antes regravava a tabela inteira com a cópia da memória:
+  // cadastrar numa aba aberta há tempo desfazia pausas e preços de outros itens.
+  const btnCad = document.querySelector('[onclick="cadastrarNovoProduto()"]');
+  if (btnCad && btnCad.disabled) return;
+  if (btnCad) btnCad.disabled = true;
+  try {
+    await atualizarItemStateAtomico(id, { disponivel: visivel, custo: custo||null, venda });
 
   // Persiste o produto de verdade no banco, de forma ATÔMICA (transação) —
   // lê a lista mais recente direto do Firestore na hora de salvar, então dois
   // cadastros feitos quase juntos (duas abas, dois dispositivos) não se
   // sobrescrevem mais. Sem isso, o produto podia "sumir" se outro cadastro
   // tivesse salvado por cima da cópia da lista que estava na memória.
-  extraProdutos = await adicionarAListaAtomico('extraProdutos', { id, cat, nome, preco: venda }, 'id');
+    extraProdutos = await adicionarAListaAtomico('extraProdutos', { id, cat, nome, preco: venda }, 'id');
+  } catch(e) {
+    msgEl.style.color = '#C62828';
+    msgEl.textContent = '❌ Não consegui cadastrar. Verifique a internet e tente de novo. (' + e.message + ')';
+    return;
+  } finally { if (btnCad) btnCad.disabled = false; }
+  if (!CATALOGO[cat]) CATALOGO[cat] = [];
+  CATALOGO[cat].push(novoItem);
+  organizarCatalogo();
 
   msgEl.style.color = '#2E7D32';
   msgEl.textContent = `✅ Produto "${nome}" cadastrado em ${cat}!`;
@@ -6283,7 +6296,7 @@ async function atualizarPrecosAntesDoRomaneio() {
     let val = doc.data().value;
     if (typeof val === 'string') { try { val = JSON.parse(val); } catch(e) { return; } }
     if (!val) return;
-    itemState = val;
+    itemState = val; _itemStateLido = true;
     aplicarCategoriaOverrides();
     aplicarNomesCustom();
     Object.values(CATALOGO).flat().forEach(item => {
@@ -6337,6 +6350,13 @@ async function atualizarCatalogoLojaSemPerderDigitado() {
         if (parseFloat(qtdEl.value) > 0) removidos.push(item.nome);
       }
     });
+  });
+
+  document.querySelectorAll('#catalog .item-qtd').forEach(el => { // excluído pela franqueadora
+    const id = el.id.replace(/^qtd_/, '');
+    if (!_itensExcluidos[id]) return;
+    precisaRefazer = true;
+    if (parseFloat(el.value) > 0) removidos.push(nomeItemExcluido(id));
   });
 
   if (precisaRefazer && !_editandoPedido) {
@@ -7858,12 +7878,13 @@ async function salvarSaldoInicial() {
 
 // ─── GESTÃO DE ITENS ─────────────────────────────────────────────────────────
 // Estado local de disponibilidade e preços (persiste via storage)
+let _itemStateLido = false; // a tabela de itens já veio do banco?
 let itemState = {}; // { [id]: { disponivel: bool, custo: num, venda: num } }
 
 async function loadItemState() {
   try {
     const r = await safeGet('itemState', true);
-    if (r && r.value) itemState = parseValue(r.value);
+    if (r && r.value) { itemState = parseValue(r.value); _itemStateLido = true; }
   } catch(e) {}
   // Reaplica categorias alteradas manualmente antes de mais nada — o CATALOGO
   // é reconstruído do zero a cada carregamento, então sem isso item voltaria
@@ -7905,19 +7926,17 @@ async function sincronizarPrecosCatalogo() {
 }
 
 async function reativarTodosItens() {
-  if (!confirm('Confirma? Todos os itens serão marcados como DISPONÍVEL para os franqueados.')) return;
+  const nPaus = Object.values(CATALOGO).flat().filter(i => itemState[i.id]?.disponivel === false).length;
+  if (!confirm(`⚠️ Isso vai DESPAUSAR ${nPaus} item(ns) de uma vez, para os franqueados. Tem certeza?`)) return;
   await atualizarItemStateEmMassa(atual => {
     Object.values(CATALOGO).flat().forEach(item => {
       if (atual[item.id]) atual[item.id].disponivel = true;
       else atual[item.id] = { disponivel: true, custo: null, venda: item.preco };
     });
   });
+  registrarLog('item_editado', `✅ REATIVAR TODOS: ${nPaus} itens pausados voltaram a ficar disponíveis`, currentUser);
   renderGestaoItens();
   alert('✅ Todos os itens reativados!');
-}
-
-async function saveItemState() {
-  await safeSet('itemState', JSON.stringify(itemState), true);
 }
 
 // Atualiza o estado de UM item (disponível, preço, categoria, restrição...) de
@@ -8037,7 +8056,7 @@ async function restringirItensPausadosParaUnidade() {
   const { contador } = await atualizarItemStateEmMassa(atual => {
     let contador = 0;
     Object.keys(atual).forEach(id => {
-      if (atual[id] && atual[id].disponivel === false) {
+      if (atual[id] && atual[id].disponivel === false && !atual[id].excluido) {
         atual[id].disponivel = true;
         atual[id].restritoUnidades = [alvo];
         contador++;
@@ -8045,6 +8064,7 @@ async function restringirItensPausadosParaUnidade() {
     });
     return { contador };
   });
+  registrarLog('item_editado', `🏪 RESTRINGIR PAUSADOS: ${contador} itens reativados só para ${alvo}`, currentUser);
   alert(`✅ ${contador} item(ns) reativado(s) e restrito(s) só a "${alvo}".`);
   renderGestaoItens();
 }
@@ -8052,6 +8072,115 @@ async function restringirItensPausadosParaUnidade() {
 function getItemState(id, item) {
   if (!itemState[id]) itemState[id] = { disponivel: true, custo: null, venda: item.preco };
   return itemState[id];
+}
+
+// ─── 🗑️ EXCLUIR ITENS (v2026.12.23-1, Borja) ────────────────────────────────
+// Excluir = itemState[id].excluido {em, por}. O item sai de TODAS as telas (o
+// organizarCatalogo tira do CATALOGO e guarda em _itensExcluidos), mas não é
+// apagado do banco: pedidos antigos continuam iguais e dá para restaurar. Só
+// sócio exclui. "Reativar todos" e "Restringir pausados" não mexem em excluídos.
+const _itensExcluidos = {}; // id → item (com _cat = categoria de onde saiu)
+let _excSel = null;
+function nomeItemExcluido(id) { return (itemState[id] && itemState[id].nomeCustom) || (_itensExcluidos[id] && _itensExcluidos[id].nome) || id; }
+
+async function excluirItens(ids) {
+  if (_funcaoAdmin !== 'socio') { alert('Só os sócios podem excluir itens.'); return false; }
+  const todos = Object.values(CATALOGO).flat();
+  const presos = ids.filter(id => Object.values(FICHAS).some(f => f.itemId === id));
+  if (presos.length) { alert(`Não dá para excluir: ${presos.map(_nomeItem).join(', ')}.\n\nA tela de Produção usa esse item para dar entrada no estoque. Se não quiser que apareça para as lojas, deixe pausado.`); return false; }
+  const itens = ids.map(id => todos.find(i => i.id === id)).filter(Boolean);
+  if (!itens.length) return false;
+  let abertos = [], saldos = {}, conferiu = true;
+  try {
+    await atualizarDadosRecentes();
+    const alvo = new Set(ids);
+    Object.keys(_dataCache).filter(k => k.startsWith('pedido:')).forEach(k => {
+      const p = parseValue(_dataCache[k]);
+      if (p && !p.despachado && !p.cancelado && Object.keys(p.itens || {}).some(id => alvo.has(id))) abertos.push(`${p.numeroPedido} (${p.unidade})`);
+    });
+    saldos = parseValue(_dataCache['saldoInicial']) || {};
+  } catch(e) { conferiu = false; }
+  const comSaldo = itens.filter(i => Number(saldos[i.id]) > 0);
+  const lista = itens.slice(0, 15).map(i => '• ' + i.nome).join('\n') + (itens.length > 15 ? `\n... e mais ${itens.length - 15}` : '');
+  if (!confirm(`Excluir ${itens.length === 1 ? 'este item' : `estes ${itens.length} itens`}?\n\n${lista}\n\nSai de todas as telas: lojas, estoque, inventário e pedidos novos. Os pedidos antigos não mudam, e dá para restaurar em "Itens excluídos".`
+    + (abertos.length ? `\n\n⚠️ Está em pedido ainda não despachado: ${abertos.join(', ')}. O pedido continua com o item.` : '')
+    + (comSaldo.length ? `\n\n⚠️ Ainda tem saldo no estoque: ${comSaldo.slice(0, 8).map(i => `${i.nome} (${saldos[i.id]})`).join(', ')}${comSaldo.length > 8 ? '...' : ''}` : '')
+    + (conferiu ? '' : '\n\n⚠️ Não consegui conferir pedidos abertos e estoque agora.'))) return false;
+  try {
+    const em = new Date().toISOString();
+    await atualizarItemStateEmMassa(atual => {
+      itens.forEach(i => { atual[i.id] = { ...(atual[i.id] || { custo: null, venda: i.preco }), disponivel: false, excluido: { em, por: 'Sócio' } }; });
+    });
+  } catch(e) { alert('❌ Não consegui excluir. Verifique a internet e tente de novo.\n\nErro: ' + e.message); return false; }
+  itens.forEach(i => { delete _rascunhoItens[i.id]; });
+  registrarLog('item_editado', `🗑️ Itens excluídos: ${itens.map(i => i.nome).join('; ')}`, currentUser);
+  aplicarNomesCustom();
+  renderGestaoItens();
+  return true;
+}
+async function restaurarItem(id) {
+  if (_funcaoAdmin !== 'socio') { alert('Só os sócios podem restaurar itens.'); return; }
+  const nome = nomeItemExcluido(id);
+  if (!confirm(`Restaurar "${nome}"?\n\nEle volta PAUSADO. Para as lojas verem, ligue o "Disponível" depois.`)) return;
+  try { await atualizarItemStateEmMassa(atual => { if (atual[id]) { delete atual[id].excluido; atual[id].disponivel = false; } }); }
+  catch(e) { alert('❌ Não consegui restaurar: ' + e.message); return; }
+  registrarLog('item_editado', `♻️ Item restaurado (pausado): ${nome}`, currentUser);
+  organizarCatalogo(); aplicarNomesCustom();
+  _gestaoItensMostrarPausados = true;
+  renderGestaoItens();
+}
+function htmlItensExcluidos() {
+  const ids = Object.keys(_itensExcluidos).sort((a, b) => nomeItemExcluido(a).localeCompare(nomeItemExcluido(b), 'pt-BR'));
+  if (!ids.length) return '';
+  return `<details style="margin-top:18px"><summary style="cursor:pointer;font-weight:600;color:#888">🗑️ Itens excluídos (${ids.length})</summary>
+    ${ids.map(id => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid #eee"><span>${escHtml(nomeItemExcluido(id))} <span class="small">excluído em ${fmtDataHora(itemState[id]?.excluido?.em)}</span></span>
+      ${_funcaoAdmin === 'socio' ? `<button class="btn btn-secondary btn-xs" onclick="restaurarItem('${escHtml(id)}')">♻️ Restaurar</button>` : ''}</div>`).join('')}</details>`;
+}
+// Janela para excluir vários de uma vez: pausados primeiro, com busca.
+function abrirExcluirItens() {
+  if (_funcaoAdmin !== 'socio') { alert('Só os sócios podem excluir itens.'); return; }
+  _excSel = new Set();
+  const l = Object.entries(CATALOGO).flatMap(([cat, its]) => its.map(i => ({ id: i.id, nome: i.nome, cat, pausado: getItemState(i.id, i).disponivel === false })));
+  const linha = i => `<label class="excLinha" data-n="${escHtml(_semAcento(i.nome))}" style="display:flex;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid #eee;font-weight:400"><input type="checkbox" value="${escHtml(i.id)}" style="width:auto" onchange="excMarcar(this)"><span style="flex:1">${escHtml(i.nome)} <span class="small">${escHtml(i.cat)}</span></span></label>`;
+  const bloco = (t, x) => x.length ? `<div style="font-weight:700;color:#5B2D8E;margin-top:12px">${t} (${x.length})</div>${x.map(linha).join('')}` : '';
+  document.getElementById('excModal')?.remove();
+  const m = document.createElement('div');
+  m.id = 'excModal';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1500;display:flex;align-items:center;justify-content:center;padding:12px';
+  m.innerHTML = `<div style="background:#fff;border-radius:12px;max-width:560px;width:100%;max-height:92vh;display:flex;flex-direction:column;padding:18px">
+    <h3 style="margin:0 0 4px;color:#5B2D8E">🗑️ Excluir itens</h3><div class="small" style="margin-bottom:8px">Marque o que não usa mais.</div>
+    <input type="text" placeholder="🔍 Buscar item..." oninput="const b=_semAcento(this.value.trim());document.querySelectorAll('#excModal .excLinha').forEach(x=>x.style.display=x.dataset.n.includes(b)?'flex':'none')">
+    <div style="overflow:auto;flex:1;min-height:0">${bloco('⏸️ Pausados', l.filter(i => i.pausado))}${bloco('Disponíveis', l.filter(i => !i.pausado))}</div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn" id="excBtn" disabled style="background:#C62828" onclick="excConfirmar()">Excluir marcados</button><button class="btn btn-secondary" onclick="document.getElementById('excModal').remove()">Cancelar</button></div></div>`;
+  document.body.appendChild(m);
+}
+function excMarcar(c) {
+  if (c.checked) _excSel.add(c.value); else _excSel.delete(c.value);
+  const b = document.getElementById('excBtn'); b.disabled = !_excSel.size; b.textContent = _excSel.size ? `Excluir marcados (${_excSel.size})` : 'Excluir marcados';
+}
+async function excConfirmar() {
+  const b = document.getElementById('excBtn'); if (b.disabled) return;
+  b.disabled = true;
+  if (await excluirItens([..._excSel])) document.getElementById('excModal')?.remove(); else b.disabled = false;
+}
+
+// Disponível/pausado grava NA HORA (antes só valia depois do 💾 Salvar, e quem
+// esquecia achava que tinha pausado).
+async function alternarDisponivelItem(id, valor, chk) {
+  chk.disabled = true;
+  try {
+    await atualizarItemStateAtomico(id, { disponivel: valor });
+    registrarLog('item_editado', `✏️ ${_nomeItem(id)}: ${valor ? 'ativado' : 'pausado'}`, currentUser);
+    if (_rascunhoItens[id]) delete _rascunhoItens[id].disponivel;
+    const tr = document.getElementById('gi_' + id);
+    if (tr) tr.style.opacity = valor ? '' : '.55';
+    const s = document.getElementById('giDisp_' + id);
+    if (s) s.innerHTML = valor ? '<span style="color:#2E7D32">✅ ativado</span>' : '<span style="color:#C62828">⏸️ pausado</span>';
+  } catch(e) {
+    chk.checked = !valor;
+    alert('❌ Não consegui salvar. Verifique sua internet e tente de novo.\n\nErro: ' + e.message);
+  }
+  chk.disabled = false;
 }
 
 // ─── Organizar categorias (21/12/2026) ───────────────────────────────────────
@@ -8190,7 +8319,7 @@ function renderGestaoItens() {
   if (!html.replace(avisoHtml + toggleHtml, '').trim()) {
     html += `<p class="small" style="color:#888">Nenhum item ativo nessa categoria. ${!_gestaoItensMostrarPausados ? 'Marque "Mostrar itens pausados" acima pra ver.' : ''}</p>`;
   }
-  document.getElementById('gestaoItensTable').innerHTML = html;
+  document.getElementById('gestaoItensTable').innerHTML = html + htmlItensExcluidos();
 }
 
 // Restringe um item a uma ou mais unidades específicas (ex: só Boa Viagem) —
@@ -8333,77 +8462,6 @@ function parseCsvLinha(linha) {
   }
   campos.push(atual);
   return campos;
-}
-
-// Atualização de preço/custo/disponibilidade/restrição combinada com a
-// franqueadora em 30/09/2026, a partir da planilha revisada por ela — aplicada
-// direto aqui no código (em vez de exigir upload de CSV) porque o navegador
-// dela não estava permitindo salvar/selecionar o arquivo corretamente. Itens
-// da categoria "Produção / Insumos" não entram no campo "disponível" aqui de
-// propósito (ver comentário em importarAtualizacaoCatalogo). Depois de
-// aplicado uma vez, este botão pode ser removido — fica só a importação por
-// CSV normal pra próximas atualizações.
-const ATUALIZACAO_PRECOS_20260930 = {"PA86":{"disponivel":false,"venda":182},"PA88":{"disponivel":true,"venda":184.32,"custo":184.32},"PA245":{"disponivel":false,"venda":230.4},"PA89":{"disponivel":false,"venda":161.28},"PA246":{"disponivel":true,"venda":184.32},"PA91":{"disponivel":false,"venda":230.4},"PA92":{"disponivel":true,"venda":115},"PA96":{"disponivel":true,"venda":112},"PA97":{"disponivel":true,"venda":120},"PA93":{"disponivel":true,"venda":31},"PA94":{"disponivel":true,"venda":12},"PA196":{"disponivel":true,"venda":20},"PA205":{"disponivel":true,"venda":24},"PA206":{"disponivel":true,"venda":20},"PA207":{"disponivel":true,"venda":20},"PA208":{"disponivel":true,"venda":20},"PA209":{"disponivel":true,"venda":20},"PA95":{"disponivel":true,"venda":80},"PA262":{"disponivel":true,"venda":80},"PA263":{"disponivel":true,"venda":80},"PA264":{"disponivel":true,"venda":80},"PA265":{"disponivel":true,"venda":80},"PA98":{"disponivel":true,"venda":120},"PA192":{"disponivel":true,"venda":115},"PROD213":{"disponivel":false,"venda":18},"PROD259":{"disponivel":true,"venda":35},"PROD270":{"disponivel":true,"venda":26.45},"PROD285":{"disponivel":false,"venda":38.8},"PROD286":{"disponivel":false,"venda":13.8},"PROD250":{"disponivel":true,"venda":10},"PROD230":{"disponivel":false,"venda":38.8},"PROD284":{"disponivel":true,"venda":5},"PROD233":{"disponivel":true,"venda":20},"PROD232":{"disponivel":true,"venda":21},"PROD293":{"disponivel":true,"venda":51.17},"PROD128":{"disponivel":true,"venda":19.3},"PROD235":{"disponivel":true,"venda":20.8},"PROD287":{"disponivel":false,"venda":13.8},"PROD231":{"disponivel":true,"venda":16},"PROD240":{"disponivel":true,"venda":14},"PROD229":{"disponivel":true,"venda":15},"PROD131":{"disponivel":false,"venda":27},"PROD237":{"disponivel":true,"venda":25},"PROD238":{"disponivel":true,"venda":24},"PROD239":{"disponivel":true,"venda":49,"custo":38.5},"PROD280":{"disponivel":true,"venda":26.5},"AC47":{"disponivel":false,"venda":0.5},"AC48":{"disponivel":false,"venda":12},"AC50":{"disponivel":false,"venda":12},"AC51":{"disponivel":false,"venda":7.5},"AC52":{"disponivel":false,"venda":4.2},"AC55":{"disponivel":false,"venda":5.09},"AC56":{"disponivel":true,"venda":13},"AC57":{"disponivel":false,"venda":20},"AC58":{"disponivel":true,"venda":20},"AC60":{"disponivel":false,"venda":44},"AC61":{"disponivel":false,"venda":7.3},"AC62":{"disponivel":false,"venda":8.3},"AC64":{"disponivel":true,"venda":131},"AC65":{"disponivel":true,"venda":53},"AC67":{"disponivel":false,"venda":115},"AC191":{"disponivel":true,"venda":140,"custo":140},"AC68":{"disponivel":true,"venda":42},"AC69":{"disponivel":true,"venda":42},"AC70":{"disponivel":true,"venda":32,"custo":30},"AC71":{"disponivel":true,"venda":19.75},"AC73":{"disponivel":true,"venda":8},"AC74":{"disponivel":true,"venda":16.5},"AC76":{"disponivel":true,"venda":18},"AC78":{"disponivel":false,"venda":9},"PROD227":{"disponivel":true,"venda":16.5},"EMB1":{"disponivel":false,"venda":110},"EMB2":{"disponivel":false,"venda":40},"EMB3":{"disponivel":true,"venda":22},"EMB4":{"disponivel":true,"venda":19},"EMB5":{"disponivel":true,"venda":21.5,"custo":20},"EMB6":{"disponivel":true,"venda":28,"custo":23.9},"EMB7":{"disponivel":true,"venda":24},"EMB9":{"disponivel":true,"venda":27},"EMB10":{"disponivel":true,"venda":26,"custo":25.16},"EMB11":{"disponivel":true,"venda":41},"EMB303":{"disponivel":true,"venda":41},"EMB13":{"disponivel":true,"venda":29},"EMB14":{"disponivel":true,"venda":29.5,"custo":26},"EMB15":{"disponivel":true,"venda":37},"EMB16":{"disponivel":true,"venda":20,"custo":13.5},"EMB17":{"disponivel":true,"venda":25,"custo":20.5},"EMB22":{"disponivel":true,"venda":10.5},"EMB23":{"disponivel":true,"venda":12},"EMB24":{"disponivel":true,"venda":59},"EMB25":{"disponivel":true,"venda":18.5},"EMB27":{"disponivel":true,"venda":14},"EMB33":{"disponivel":true,"venda":30},"EMB8":{"disponivel":true,"venda":18},"EMB194":{"disponivel":true,"venda":19.6},"EMB195":{"disponivel":true,"venda":27.4},"EMB202":{"disponivel":true,"venda":30},"EMB223":{"disponivel":true,"venda":15},"EMB234":{"disponivel":true,"venda":28.6},"EMB241":{"disponivel":true,"venda":38},"EMB288":{"disponivel":true,"venda":26,"custo":26},"EMB290":{"disponivel":true,"venda":28,"custo":28},"DESC34":{"disponivel":false,"venda":12},"DESC35":{"disponivel":false,"venda":29.5},"DESC36":{"disponivel":false,"venda":5.5},"DESC37":{"disponivel":false,"venda":3.5},"DESC38":{"disponivel":true,"venda":7},"DESC39":{"disponivel":false,"venda":8.5},"DESC40":{"disponivel":true,"venda":9.2,"custo":7.9},"DESC41":{"disponivel":true,"venda":10.9},"DESC43X":{"disponivel":true,"venda":220},"DESC46":{"disponivel":false,"venda":17.5},"DESC197":{"disponivel":true,"venda":20},"DESC200":{"disponivel":true,"venda":40.5},"DESC214":{"disponivel":true,"venda":41.5},"DESC215":{"disponivel":false,"venda":4},"DESC248":{"disponivel":false,"venda":7},"DESC249":{"disponivel":false,"venda":8.3},"DESC291":{"disponivel":true,"venda":4.5},"BEB142":{"disponivel":false,"venda":1.15},"BEB143":{"disponivel":false,"venda":2.4},"BEB146":{"disponivel":false,"venda":4.15},"BEB147":{"disponivel":false,"venda":4.15},"BEB151":{"disponivel":false,"venda":11},"DIV193":{"disponivel":false,"venda":50},"DIV254":{"disponivel":false,"venda":17},"DIV275":{"disponivel":true,"venda":50,"custo":20},"DIV281":{"disponivel":false,"venda":20},"DIV283":{"disponivel":false,"venda":30},"PROD102":{"venda":4.5},"PROD103":{"venda":12},"PROD114":{"venda":5.5},"PROD115":{"venda":9.5},"PROD117":{"venda":4.5},"PROD135":{"venda":7.99},"PROD217":{"venda":16},"PROD236":{"venda":4},"PROD273":{"venda":6.3},"PROD292":{"venda":3},"PROD300":{"venda":85},"PROD301":{"venda":22},"PROD302":{"venda":60}};
-
-async function aplicarAtualizacaoPrecos20260930() {
-  const msg = document.getElementById('importMsg');
-  const patches = ATUALIZACAO_PRECOS_20260930;
-  const todosItens = Object.values(CATALOGO).flat();
-  const mudancas = [];
-
-  Object.entries(patches).forEach(([id, patch]) => {
-    const item = todosItens.find(i => i.id === id);
-    if (!item) return;
-    const st = getItemState(id, item);
-    if (patch.venda !== undefined) {
-      const atual = st.venda ?? item.preco;
-      if (Math.abs(patch.venda - atual) > 0.001) {
-        mudancas.push(`${item.nome} — Venda: R$ ${atual.toFixed(2).replace('.',',')} → R$ ${patch.venda.toFixed(2).replace('.',',')}`);
-      }
-    }
-    if (patch.custo !== undefined) {
-      const atual = st.custo ?? null;
-      if (atual === null || Math.abs(patch.custo - atual) > 0.001) {
-        mudancas.push(`${item.nome} — Custo: ${atual===null?'—':'R$ '+atual.toFixed(2).replace('.',',')} → R$ ${patch.custo.toFixed(2).replace('.',',')}`);
-      }
-    }
-    if (patch.disponivel !== undefined) {
-      const atual = st.disponivel !== false;
-      if (patch.disponivel !== atual) {
-        mudancas.push(`${item.nome} — Disponível: ${atual?'Sim':'Não'} → ${patch.disponivel?'Sim':'Não'}`);
-      }
-    }
-    if (patch.restritoUnidades) {
-      const atual = st.restritoUnidades || [];
-      if (JSON.stringify(atual.slice().sort()) !== JSON.stringify(patch.restritoUnidades.slice().sort())) {
-        mudancas.push(`${item.nome} — Restrito a: ${atual.length?atual.join(', '):'Todas'} → ${patch.restritoUnidades.join(', ')}`);
-      }
-    }
-  });
-
-  if (mudancas.length === 0) {
-    alert('✅ Nada pra atualizar — os valores já batem com o que está salvo (essa atualização já deve ter sido aplicada antes).');
-    return;
-  }
-
-  const resumo = mudancas.slice(0, 30).join('\n');
-  const aMais = mudancas.length > 30 ? `\n... e mais ${mudancas.length - 30} alteração(ões).` : '';
-  if (!confirm(`Isso vai aplicar a atualização de preços combinada (${Object.keys(patches).length} item(ns) revisados, ${mudancas.length} mudança(s) de verdade):\n\n${resumo}${aMais}\n\nConfirma?`)) return;
-
-  try {
-    await atualizarItemStateEmMassa(atual => {
-      Object.entries(patches).forEach(([id, patch]) => {
-        if (!atual[id]) atual[id] = { disponivel: true, custo: null, venda: null };
-        Object.assign(atual[id], patch);
-      });
-    });
-    await registrarLog('Cadastro', `📋 Atualização combinada de preços (30/09) aplicada — ${mudancas.length} mudança(s) em ${Object.keys(patches).length} item(ns)`, currentUser, '');
-    if (msg) { msg.style.color = '#2E7D32'; msg.textContent = `✅ Atualização aplicada! ${mudancas.length} mudança(s) salva(s).`; }
-    alert(`✅ Atualização aplicada com sucesso! ${mudancas.length} mudança(s) salva(s) no banco.`);
-    renderGestaoItens();
-  } catch (e) {
-    alert('❌ Erro ao aplicar: ' + e.message);
-  }
 }
 
 // Importa uma atualização em massa de preço/custo/disponibilidade/restrição a
@@ -8585,14 +8643,14 @@ function htmlLinhaGestaoItem(item, cat) {
         <div class="gi-margem" id="giMargem_${id}">${custoN > 0 ? htmlSeloMargem(margemPct(custoN, vendaN)) : ''}</div></td>
       <td data-label="Disponível">
         <label class="toggle">
-          <input type="checkbox" ${disp ? 'checked' : ''} onchange="marcarRascunhoItem('${id}','disponivel',this.checked)">
+          <input type="checkbox" ${disp ? 'checked' : ''} onchange="alternarDisponivelItem('${id}',this.checked,this)">
           <span class="slider"></span>
-        </label>
+        </label><div class="small" id="giDisp_${id}"></div>
       </td>
       <td data-label="Lojas">${_textoLojas(lojas)}
         <br><a href="#" onclick="editarRestricaoItem('${id}');return false;" style="font-size:11px">escolher lojas</a>
       </td>
-      <td class="gi-acao"><button class="btn btn-xs gi-salvar" ${sujo ? '' : 'disabled'} onclick="salvarLinhaItem('${id}')">💾 Salvar</button></td>
+      <td class="gi-acao"><button class="btn btn-xs gi-salvar" ${sujo ? '' : 'disabled'} onclick="salvarLinhaItem('${id}')">💾 Salvar</button>${_funcaoAdmin === 'socio' ? ` <button class="btn btn-secondary btn-xs" title="Excluir item" aria-label="Excluir item" onclick="excluirItens(['${id}'])">🗑️</button>` : ''}</td>
     </tr>`;
 }
 
@@ -8682,7 +8740,9 @@ function iniciarEscutaItemStateGestao() {
     itemState = { ...itemState, ...val };
     if (_dataCache) _dataCache['itemState'] = val;
     if (JSON.stringify(itemState) === antes) return;
-    aplicarNomesCustom();
+    const excAntes = Object.keys(_itensExcluidos).join();
+    organizarCatalogo(); aplicarNomesCustom();
+    if (Object.keys(_itensExcluidos).join() !== excAntes && !Object.keys(_rascunhoItens).length && !_orgCat) renderGestaoItens();
     Object.values(CATALOGO).flat().forEach(it => {
       if (_rascunhoItens[it.id]) return;
       const tr = document.getElementById('gi_' + it.id);
@@ -8709,15 +8769,6 @@ function pararEscutaItemStateLoja() { if (_unsubItemStateLoja) { _unsubItemState
 window.addEventListener('beforeunload', e => {
   if (Object.keys(_rascunhoItens).length) { e.preventDefault(); e.returnValue = ''; }
 });
-
-async function toggleDisponivel(itemId, valor) {
-  try {
-    await atualizarItemStateAtomico(itemId, { disponivel: valor });
-  } catch (e) {
-    alert('❌ Não foi possível salvar essa mudança. Verifique sua internet e tente de novo.\n\nErro: ' + e.message);
-    renderGestaoItens(); // volta o switch pro estado real salvo no banco
-  }
-}
 
 function abrirEditPreco(itemId, nome, custo, venda, categoriaAtual) {
   document.getElementById('editItemId').value = itemId;
@@ -9181,7 +9232,7 @@ async function doLogin() {
   } else if (currentRole === "inventario") {
     document.getElementById('topbarSub').textContent = "Contagem de Inventário";
     document.getElementById('inventarioScreen').classList.remove('hidden');
-    loadSaldoInicial().then(iniciarInventario);
+    loadSaldoInicial().then(loadItemState).then(iniciarInventario);
   } else if (currentRole === "admin") {
     document.getElementById('topbarSub').textContent = "Painel da Franqueadora";
     document.getElementById('adminScreen').classList.remove('hidden');
@@ -9313,7 +9364,7 @@ async function restaurarSessao() {
     loadExtraUnidades().then(() => loadAdminData()).then(() => iniciarFuncaoAdmin()).then(() => aplicarMigracoesCatalogo());
   } else if (savedRole === 'inventario') {
     document.getElementById('inventarioScreen').classList.remove('hidden');
-    loadSaldoInicial().then(iniciarInventario);
+    loadSaldoInicial().then(loadItemState).then(iniciarInventario);
   } else {
     document.getElementById('orderUnitName').textContent = savedUser;
     document.getElementById('orderScreen').classList.remove('hidden');
@@ -9346,6 +9397,11 @@ const CATEGORIAS_OCULTAS_LOJA_PEDIDO = ["Produção / Insumos"];
 function renderCatalog() {
   const wrap = document.getElementById('catalog');
   wrap.innerHTML = "";
+  // Sem a tabela do banco, itens pausados e preços antigos apareceriam para a loja.
+  if (!_itemStateLido) {
+    wrap.innerHTML = '<p style="background:#FFF8E1;border-left:4px solid #F57F17;padding:12px;border-radius:6px">⚠️ Não consegui carregar os itens. Confira a internet. <button class="btn btn-xs" onclick="atualizarCatalogoLojaSemPerderDigitado()">🔄 Tentar de novo</button></p>';
+    return;
+  }
   const interna = isUnidadeInterna(currentUser);
   Object.keys(CATALOGO).forEach(cat => {
     // Unidades internas (GALPÃO) só pedem insumos de produção — o resto do catálogo
@@ -10571,7 +10627,7 @@ async function _submitOrderInterno(urgencia = false) {
   // mantidos como estavam, em vez de sumirem ao salvar.
   if (editando && editando.original && editando.original.itens) {
     Object.entries(editando.original.itens).forEach(([id, it]) => {
-      if (!document.getElementById('qtd_' + id) && !itens[id]) itens[id] = it;
+      if ((!document.getElementById('qtd_' + id) || _itensExcluidos[id]) && !itens[id]) itens[id] = it;
     });
   }
 
@@ -10853,7 +10909,7 @@ async function loadAdminData(silencioso = false, soNovidades = false) {
 // Carrega apenas o saldo (sem mexer no HTML da aba de entradas) — usado ao abrir a aba de pedidos
 async function loadEstoqueAtualSilencioso() {
   await loadSaldoInicial();
-  Object.values(CATALOGO).flat().forEach(item => {
+  [...Object.values(CATALOGO).flat(), ...Object.values(_itensExcluidos)].forEach(item => {
     item._estoqueAtual = saldoAtual[item.id] !== undefined ? saldoAtual[item.id] : item.estoqueCentral;
   });
 }
@@ -10892,7 +10948,7 @@ function renderConsolidado(pedidos) {
     linhas = `<tr><td colspan="5" class="small">Nenhum pedido recebido ainda nesta semana.</td></tr>`;
   } else {
     Object.entries(totals).sort((a,b)=>b[1].valor-a[1].valor).forEach(([id, t]) => {
-      const itemRef = allItems.find(i => i.id === id);
+      const itemRef = allItems.find(i => i.id === id) || _itensExcluidos[id];
       const estoque = itemRef ? (itemRef._estoqueAtual !== undefined ? itemRef._estoqueAtual : itemRef.estoqueCentral) : 0;
       let badge = `<span class="badge badge-green">OK</span>`;
       if (t.qtd > estoque) { badge = `<span class="badge badge-red">Insuficiente</span>`; nInsuf++; }
@@ -12754,7 +12810,7 @@ function fechEntradas() {
 function fechCustoUnit(fid) {
   const ent = Object.entries(FECH_MAPA).find(([, m]) => m[0] === fid);
   if (!ent) return 0;
-  const item = Object.values(CATALOGO).flat().find(i => i.id === ent[0]);
+  const item = Object.values(CATALOGO).flat().find(i => i.id === ent[0]) || _itensExcluidos[ent[0]];
   if (!item) return 0;
   const st = itemState[item.id] || {};
   const preco = Number(st.venda || item.preco) || 0;
