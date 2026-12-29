@@ -1114,7 +1114,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.23-2";
+const APP_VERSION = "2026.12.29-1";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -3184,7 +3184,6 @@ async function carregarMeusPedidos() {
 
     let html = avisoFalha;
     pedidos.forEach((p, idx) => {
-      const data = new Date(p.dataEnvio).toLocaleString('pt-BR');
       const total = Object.values(p.itens||{}).reduce((s,i)=>s+(i.total||0),0);
       const despachado = p.despachado;
       const statusBadge = despachado
@@ -3215,7 +3214,7 @@ async function carregarMeusPedidos() {
             ${p.despachado ? '' : htmlSeloForaHorario(p)}
             ${p.despachado ? '' : htmlProntoLoja(p)}
           </div>
-          <div style="font-size:12px;color:#777">${data}</div>
+          ${htmlHoraPedido(p)}
         </div>
         <div style="font-size:13px;color:#555;margin-top:6px">${!despachado && itensPendentes(p).length ? `<div style="color:#E65100;font-weight:600">⏳ Será entregue depois: ${escHtml(textoPendentes(p))}</div>` : ''}${Object.keys(p.itens||{}).length} itens • R$ ${total.toFixed(2).replace('.',',')}
           ${p.tipoEntrega?` • ${p.tipoEntrega==='Retirada'?'🏪 Retirada':'🚚 Entrega'}`:''}
@@ -4137,6 +4136,48 @@ function mostrarConferenciaAdmin(p) {
   _col.doc(toDocId(chave)).get().then(s => { if (s.exists && el.dataset.k === key) el.innerHTML = htmlConferenciaAdmin(p, parseValue(s.data().value)); }).catch(() => {});
 }
 
+// ─── HORÁRIO DAS ALTERAÇÕES DO PEDIDO (v2026.12.29-1) ───────────────────────
+// dataEnvio continua sendo a hora em que o pedido foi FEITO (prazos, estoque e
+// relatórios dependem dela). A hora que aparece em destaque é a da última edição.
+function pedidoEdicoes(p) {
+  const envio = new Date(p.dataEnvio).getTime() || 0, l = [];
+  if (p.dataUltimoAjuste) l.push({ quem: 'loja', em: p.dataUltimoAjuste });
+  // no pedido de inauguração este campo nasce junto com o envio: não é edição
+  if (p.editadoPelaFranqueadora && new Date(p.editadoPelaFranqueadora).getTime() - envio > 5000) l.push({ quem: 'franqueadora', em: p.editadoPelaFranqueadora });
+  return l.sort((a, b) => new Date(b.em) - new Date(a.em));
+}
+function horaOrdemPedido(p) { return Math.max(new Date(p.dataEnvio).getTime() || 0, new Date(p.dataUltimoAjuste || 0).getTime() || 0); }
+function htmlHoraPedido(p) {
+  const ed = pedidoEdicoes(p);
+  if (!ed.length) return `<span class="small">${fmtDataHora(p.dataEnvio)}</span>`;
+  return `<span style="display:inline-block;text-align:right;line-height:1.5">${ed.map(e => e.quem === 'loja'
+    ? `<span style="background:#FFF3E0;color:#E65100;padding:2px 8px;border-radius:12px;font-size:12px;font-weight:700;white-space:nowrap">✏️ Loja alterou em ${fmtDataHora(e.em)}</span>`
+    : `<span class="small" style="color:#5B2D8E;font-weight:600;white-space:nowrap">Franqueadora editou em ${fmtDataHora(e.em)}</span>`).join('<br>')}<br><span class="small" style="color:#888;white-space:nowrap">feito em ${fmtDataHora(p.dataEnvio)}</span></span>`;
+}
+// O que mudou entre a versão do banco e a que a loja está salvando.
+function mudancasDoPedido(antes, depois) {
+  const m = [], a = (antes && antes.itens) || {}, d = depois.itens || {};
+  new Set([...Object.keys(a), ...Object.keys(d)]).forEach(id => {
+    const de = Number(a[id] && a[id].qtd) || 0, para = Number(d[id] && d[id].qtd) || 0;
+    if (de !== para) m.push({ nome: (d[id] || a[id]).nome || id, de, para });
+  });
+  const av = p => JSON.stringify(((p && p.itensAvulsos) || []).map(i => [i.nome, i.qtd]));
+  if (av(antes) !== av(depois)) m.push({ texto: 'Itens fora do catálogo alterados' });
+  if (((antes && antes.observacao) || '') !== (depois.observacao || '')) m.push({ texto: 'Observação alterada' });
+  if (((antes && antes.tipoEntrega) || '') !== (depois.tipoEntrega || '')) m.push({ texto: `Mudou para ${depois.tipoEntrega}` });
+  return m;
+}
+function htmlAjustesPedido(p) {
+  const l = Array.isArray(p.ajustes) ? p.ajustes : [];
+  if (!l.length) return '';
+  const linha = x => x.texto ? escHtml(x.texto) : `${escHtml(x.nome)}: ${!x.de ? `<strong>incluído (${fmtQtd(x.para)})</strong>` : !x.para ? `<strong>retirado</strong> (eram ${fmtQtd(x.de)})` : `${fmtQtd(x.de)} → <strong>${fmtQtd(x.para)}</strong>`}`;
+  return `<details style="margin-top:8px;background:#FFF8F0;border-left:4px solid #E65100;border-radius:6px;padding:6px 10px;font-size:13px"><summary style="cursor:pointer;color:#E65100;font-weight:600">✏️ O que a loja mudou (${l.length} alteraç${l.length === 1 ? 'ão' : 'ões'})</summary>
+    ${l.slice().reverse().map(a => `<div style="margin-top:6px"><strong>${fmtDataHora(a.em)}</strong>${a.por ? ' por ' + escHtml(a.por) : ''}<br>${(a.mudancas || []).length ? a.mudancas.map(linha).join('<br>') : 'Salvou de novo sem mudar nada'}</div>`).join('')}</details>`;
+}
+function textoEdicoesPedido(p) {
+  return pedidoEdicoes(p).map(e => `${e.quem === 'loja' ? 'pela loja' : 'pela franqueadora'} em ${fmtDataHora(e.em)}`).join(' · ');
+}
+
 function verRomaneioLoja(idx) {
   const pedidos = document.getElementById('meusPedidosLista')._pedidos;
   if (!pedidos || !pedidos[idx]) return;
@@ -4170,7 +4211,8 @@ function abrirRomaneioLojaObjeto(p, comConferencia) {
       <div style="font-size:12px;color:#888;margin-top:2px">COMPROVANTE DE PEDIDO</div>
     </div>
     <table style="width:100%;font-size:13px;margin-bottom:12px">
-      <tr><td><strong>Unidade:</strong></td><td>${p.unidade}</td><td><strong>Data:</strong></td><td>${data}</td></tr>
+      <tr><td><strong>Unidade:</strong></td><td>${p.unidade}</td><td><strong>Feito em:</strong></td><td>${data}</td></tr>
+      ${pedidoEdicoes(p).length ? `<tr><td><strong>Alterado:</strong></td><td colspan="3" style="color:#E65100;font-weight:700">${textoEdicoesPedido(p)}</td></tr>` : ''}
       <tr><td><strong>Pedido:</strong></td><td style="color:#5B2D8E;font-weight:700">${p.numeroPedido||'—'}</td>
           <td><strong>Status:</strong></td><td>${p.despachado?'✅ Despachado':'⏳ Aguardando despacho'}</td></tr>
       <tr><td><strong>Tipo:</strong></td><td>${p.tipoEntrega||'—'}</td>
@@ -6920,7 +6962,8 @@ function renderRomaneioBody(jaDespachou, modoCorrecao) {
       <div style="font-size:13px;color:#777;margin-top:4px">ROMANEIO DE PEDIDO${jaDespachou ? ' — DESPACHADO ✓' : ''}</div>
     </div>
     <table style="width:100%;font-size:13px;margin-bottom:16px">
-      <tr><td style="padding:4px 0"><strong>Unidade:</strong></td><td>${pedido.unidade}</td><td><strong>Data:</strong></td><td>${dataFormatada}</td></tr>
+      <tr><td style="padding:4px 0"><strong>Unidade:</strong></td><td>${pedido.unidade}</td><td><strong>Feito em:</strong></td><td>${dataFormatada}</td></tr>
+      ${pedidoEdicoes(pedido).length ? `<tr><td style="padding:4px 0"><strong>Alterado:</strong></td><td colspan="3" style="color:#E65100;font-weight:700">${textoEdicoesPedido(pedido)}</td></tr>` : ''}
       <tr><td style="padding:4px 0"><strong>Tipo:</strong></td><td>${tipoIcon} ${pedido.tipoEntrega||'Entrega'}</td><td><strong>Semana:</strong></td><td>${pedido.semana||''}</td></tr>
       ${vencimentoHtml}
     </table>
@@ -10804,7 +10847,8 @@ function mostrarPedidoRecebido(p, jaExistia, ajuste) {
     <div style="font-size:14px;color:#555;margin-top:6px">${jaExistia ? 'Encontramos um pedido igual enviado há pouco. Por isso este <strong>não foi enviado de novo</strong>.' : 'A franqueadora já recebeu o seu pedido.'}</div>
     <div style="background:#F3EEF8;border-radius:10px;padding:12px;margin-top:14px;font-size:15px;line-height:1.6;text-align:left">
       <div>🧾 Pedido: <strong style="color:#5B2D8E">${escHtml(p.numeroPedido || '—')}</strong></div>
-      <div>🕒 Enviado em: <strong>${dia} às ${hora}</strong></div>
+      <div>🕒 ${p.dataUltimoAjuste ? 'Feito em' : 'Enviado em'}: <strong>${dia} às ${hora}</strong></div>
+      ${p.dataUltimoAjuste ? `<div>✏️ Alterado em: <strong>${fmtDataHora(p.dataUltimoAjuste)}</strong></div>` : ''}
       <div>📦 Itens: <strong>${nItens}</strong> · 💰 Total: <strong>R$ ${total.toFixed(2).replace('.', ',')}</strong></div>
       ${p.urgencia ? '<div style="color:#C62828;font-weight:700">🚨 Pedido urgência</div>' : ''}
       ${emAnalise ? '<div style="color:#E65100;font-weight:700">⏳ Fora do horário: em análise</div>' : ''}
@@ -10898,9 +10942,10 @@ async function _submitOrderInterno(urgencia = false) {
     key = editando.key;
     // Confere o pedido no banco agora: se a franqueadora mexeu nele (ou
     // despachou) depois que a loja abriu o ajuste, não sobrescreve.
+    let noBanco = null;
     try {
       const snap = await _col.doc(toDocId(key)).get(); // direto do banco, sem cache
-      const atual = snap.exists ? parseValue(snap.data().value) : null;
+      const atual = noBanco = snap.exists ? parseValue(snap.data().value) : null;
       if (atual && (atual.despachado || atual.editadoPelaFranqueadora)) {
         msgEl.style.color = '#C62828';
         msgEl.textContent = '🔒 Este pedido já está em separação pela franqueadora e não pode mais ser ajustado aqui. Fale com a franqueadora.';
@@ -10931,6 +10976,8 @@ async function _submitOrderInterno(urgencia = false) {
       despachado: false,
       dataDespacho: null
     };
+    const antes = noBanco || orig;
+    pedido.ajustes = [...(Array.isArray(antes.ajustes) ? antes.ajustes : []), { em: pedido.dataUltimoAjuste, por: nomeResponsavel, mudancas: mudancasDoPedido(antes, pedido) }].slice(-20);
   } else {
     // Recebimento pendente: só envia pedido novo depois de responder.
     if (lojaDeveConfirmarRecebimento(currentUser)) {
@@ -11235,7 +11282,7 @@ function renderPorUnidade(pedidos) {
   const pendentes = pedidos.filter(p => !p.despachado)
     .sort((a,b) => (b.urgencia?1:0)-(a.urgencia?1:0)
       || ((b.foraDoHorario && b.foraDoHorario.status === 'analise')?1:0) - ((a.foraDoHorario && a.foraDoHorario.status === 'analise')?1:0)
-      || new Date(b.dataEnvio) - new Date(a.dataEnvio));
+      || horaOrdemPedido(b) - horaOrdemPedido(a));
   const despachados = pedidos.filter(p => p.despachado)
     .sort((a,b) => new Date(b.dataEnvio) - new Date(a.dataEnvio));
 
@@ -11265,12 +11312,13 @@ function renderPorUnidade(pedidos) {
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
           <span class="badge ${p.tipoEntrega === 'Retirada' ? 'badge-yellow' : 'badge-green'}">${p.tipoEntrega === 'Retirada' ? '🏪 Retirada' : '🚚 Entrega'}</span>
-          <span class="small">${new Date(p.dataEnvio).toLocaleString('pt-BR')}</span>
+          ${htmlHoraPedido(p)}
           ${(!p.despachado && pedidoEhRetirada(p)) ? `<button class="btn btn-xs" style="background:#2E7D32;color:#fff" onclick="avisarProntoRetirada(${idx})">📣 ${prontoDoPedido(p) ? 'Avisar de novo' : 'Avisar: pronto p/ retirada'}</button>` : ''}
           <button class="btn btn-secondary btn-xs" onclick="abrirRomaneioIdx(${idx})">🖨️ Romaneio</button>
           <button class="btn btn-secondary btn-xs" style="background:#FFEBEE;color:#C62828" onclick="excluirPedidoIdx(${idx})">🗑️ Excluir</button>
         </div>
       </div>
+      ${htmlAjustesPedido(p)}
       ${(!p.despachado && p.foraDoHorario && p.foraDoHorario.status === 'analise') ? `<div style="margin-top:8px;padding:10px 12px;background:#FFF3E0;border-left:4px solid #E65100;border-radius:6px;font-size:13px">
         <strong style="color:#E65100">⏳ Pedido feito FORA DO HORÁRIO</strong> (${new Date(p.dataEnvio).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}; limite era 18h). A loja queria para <strong>${escHtml(fmtDiaEntrega(p.foraDoHorario.entregaPedida))}</strong>.
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
