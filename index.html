@@ -731,7 +731,8 @@
 
       <button class="btn" onclick="gerarRelatorio()">🔍 Gerar relatório</button>
       <button class="btn btn-secondary" onclick="window.print()" style="margin-left:8px">🖨️ Imprimir</button>
-      <button class="btn btn-secondary" onclick="exportarRelatorioCSV()" style="margin-left:8px;background:#E8F5E9;border:1px solid #A5D6A7">📥 Exportar CSV/Excel</button>
+      <button class="btn btn-secondary" onclick="exportarRelatorioUnificado()" style="margin-left:8px;background:#E8F5E9;border:1px solid #A5D6A7">📥 Exportar Excel (produtos unificados)</button>
+      <button class="btn btn-secondary" onclick="exportarRelatorioCSV()" style="margin-left:8px">📄 Exportar detalhado por pedido</button>
       <div id="relatorioResultado" style="margin-top:20px"></div>
 
       <hr style="margin:28px 0;border:none;border-top:2px solid #EDE7F6">
@@ -1114,7 +1115,7 @@
 // Versao do app - incremente este numero a cada alteracao publicada no arquivo.
 // O verificador de atualizacao compara este valor com o do arquivo publicado no servidor,
 // em vez de comparar o HTML renderizado (que muda o tempo todo com os dados dos pedidos).
-const APP_VERSION = "2026.12.29-1";
+const APP_VERSION = "2026.12.29-2";
 
 const UNIDADES = ["BOA VIAGEM","BV 2","C. DOURADA","C. GRANDE","CARUARU","D. LINDÚ","EVENTOS","FPS","GRAÇAS II","JAQUEIRA","MACEIÓ","PIEDADE","PORTO","STADIUM","REDMART","GALPÃO"];
 // Clientes (não são franquias): compram de nós como revenda.
@@ -7669,6 +7670,87 @@ async function gerarRelatorio() {
   }
 
   el.innerHTML = html;
+}
+
+// Exportação UNIFICADA (v2026.12.29-2): uma linha por produto, somando todos os
+// pedidos do filtro (unidade/mês/ano). O nome usado é o atual do catálogo, então
+// um item renomeado no meio do período não aparece duas vezes. Com "Todas as
+// unidades", mostra também a quantidade de cada loja, e o GALPÃO (compra
+// interna) fica de fora, como no total de vendas da tela.
+function unificarItensPedidos(pedidos) {
+  const nomes = {}, cats = {};
+  Object.entries(CATALOGO).forEach(([cat, its]) => its.forEach(i => { nomes[i.id] = i.nome; cats[i.id] = cat; }));
+  Object.values(_itensExcluidos).forEach(i => { nomes[i.id] = i.nome; });
+  const g = {};
+  const soma = (p, nome, un, cat, qtd, total, semPreco) => {
+    // item digitado à mão: "Banana", "bananas" e "Banana." são o mesmo
+    const chaveNome = cat === 'Fora do catálogo' ? 'fora:' + normalizarTexto(nome).replace(/[^a-z0-9]+/g, ' ').trim().replace(/([a-z]{3,})s\b/g, '$1') : normalizarTexto(nome).replace(/\s+/g, ' ');
+    const medida = un || 'un', k = chaveNome + '|' + medida + (semPreco ? '|sp' : '');
+    const x = g[k] = g[k] || { nome: String(nome).trim(), medida, cat: '', qtd: 0, total: 0, lojas: {}, semPreco };
+    if (cat) x.cat = cat;
+    x.qtd += qtd; x.total += total;
+    x.lojas[p.unidade] = (x.lojas[p.unidade] || 0) + qtd;
+  };
+  let descontos = 0;
+  pedidos.forEach(p => {
+    let bruto = 0;
+    Object.entries(p.itens || {}).forEach(([id, it]) => {
+      const q = Number(it.qtd) || 0, t = Number(it.total) || 0;
+      if (!q && !t) return;
+      bruto += t;
+      soma(p, (!it.origemAvulso && nomes[id]) || it.nome || id, it.unidade, it.origemAvulso ? 'Fora do catálogo' : cats[id], q, t);
+    });
+    (p.itensAvulsos || []).forEach(ia => { if (ia && ia.nome) soma(p, ia.nome, ia.unidade, 'Fora do catálogo', parseFloat(String(ia.qtd).replace(',', '.')) || 0, 0, true); });
+    if (p.desconto) descontos += bruto - calcularTotalComDesconto(p);
+  });
+  const ordem = c => { const i = CATEGORIAS_ORDEM.indexOf(c); return i < 0 ? 999 : i; };
+  const linhas = Object.values(g).sort((a, b) => ordem(a.cat) - ordem(b.cat) || a.nome.localeCompare(b.nome, 'pt-BR', { numeric: true }));
+  return { linhas, bruto: linhas.reduce((s, l) => s + l.total, 0), descontos };
+}
+
+async function exportarRelatorioUnificado() {
+  const unidade = document.getElementById('relFiltroUnidade').value;
+  const mesSel = document.getElementById('relFiltroMes');
+  const mes = mesSel.value, ano = document.getElementById('relFiltroAno').value;
+  try { await atualizarDadosRecentes(); }
+  catch(e) { if (!confirm('⚠️ Não consegui buscar os pedidos mais recentes agora. A planilha pode sair incompleta.\n\nExportar mesmo assim?')) return; }
+  const dados = await loadAllData();
+  const pedidos = Object.keys(dados).filter(k => k.startsWith('pedido:')).map(k => { try { return parseValue(dados[k]); } catch(e) { return null; } }).filter(p => {
+    if (!p || !p.dataEnvio) return false;
+    const d = new Date(p.dataEnvio);
+    return (!mes || String(d.getMonth() + 1).padStart(2, '0') === mes) && (!ano || String(d.getFullYear()) === ano)
+      && (unidade ? p.unidade === unidade : !isUnidadeInterna(p.unidade));
+  });
+  if (!pedidos.length) { alert('Nenhum pedido encontrado para esse filtro. Ajuste unidade/mês/ano e tente de novo.'); return; }
+  const r = unificarItensPedidos(pedidos);
+  const din = v => v.toFixed(2).replace('.', ',');
+  const lojas = unidade ? [] : [...new Set(pedidos.map(p => p.unidade))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const pend = pedidos.filter(p => !p.despachado).length;
+  const periodo = `${mes ? mesSel.selectedOptions[0].textContent.trim() : 'Todos os meses'}${ano ? ' de ' + ano : ''}`;
+  const linhas = [
+    ['Relatório unificado de produtos'],
+    ['Unidade', unidade || 'Todas as lojas (sem o GALPÃO)'],
+    ['Período', periodo],
+    ['Pedidos somados', pedidos.length + (pend ? ` (${pend} ainda não despachado${pend > 1 ? 's' : ''})` : '')],
+    [],
+    ['Produto', 'Categoria', 'Quantidade', 'Medida', 'Preço médio', 'Valor total', ...lojas]
+  ];
+  r.linhas.forEach(l => linhas.push([l.nome, l.cat, fmtQtd(l.qtd), l.medida, l.semPreco ? 'sem preço' : l.qtd ? din(l.total / l.qtd) : '', l.semPreco ? '' : din(l.total), ...lojas.map(u => l.lojas[u] ? fmtQtd(l.lojas[u]) : '')]));
+  linhas.push([]);
+  if (r.descontos > 0.004) { linhas.push(['Total dos produtos', '', '', '', '', din(r.bruto)]); linhas.push(['Descontos dados', '', '', '', '', '-' + din(r.descontos)]); }
+  linhas.push(['TOTAL', '', '', '', '', din(r.bruto - r.descontos)]);
+  // "=", "+", "-" ou "@" no começo de um texto digitado viraria fórmula no Excel
+  const csv = linhas.map(l => l.map(c => {
+    let s = String(c);
+    if (/^[=+@\t]/.test(s) || /^-(?!\d+(,\d+)?$)/.test(s)) s = "'" + s;
+    return /[;"\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }).join(';')).join('\r\n');
+  const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `produtos_unificado_${unidade ? unidade.replace(/[^\p{L}\p{N}]+/gu, '') : 'todas'}${mes ? '_' + mes : ''}${ano ? '_' + ano : ''}.csv`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
 // Exporta os mesmos pedidos do filtro atual (unidade/mês/ano) em CSV — uma
